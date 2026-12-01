@@ -148,6 +148,15 @@ def _redeem_cors(request: HttpRequest, response: HttpResponse) -> HttpResponse:
     return response
 
 
+def _code_refused(request: HttpRequest, status: int) -> HttpResponse:
+    """The refusal, logged once: ``parked`` (or the origin check) has said why, so Django adds no
+    "Bad Request: /api/handoff/redeem" (a reloaded page's spent code is ordinary - production,
+    2026-11-27)."""
+    response = _redeem_cors(request, flask_json({"error": CODE_REFUSED}, status))
+    response._has_been_logged = True
+    return response
+
+
 def redeem_code(request: HttpRequest) -> HttpResponse:
     """``POST /api/handoff/redeem`` ``{"code"}``: the parked token, once, to the origin it was
     handed to - ``{"token"}``. Used, lapsed or forged: 400; another origin: 403 (and the code is
@@ -162,14 +171,15 @@ def redeem_code(request: HttpRequest) -> HttpResponse:
         body = None
     code = body.get("code") if isinstance(body, dict) else None
     if not isinstance(code, str) or not code or len(code) > CODE_MAX_LENGTH:
-        return _redeem_cors(request, flask_json({"error": CODE_REFUSED}, 400))
+        logger.warning("Hand-off code: missing or malformed")
+        return _code_refused(request, 400)
     data = parked.redeem(code, salt=HANDOFF_CODE_SALT, max_age=CODE_MAX_AGE, what="Hand-off code")
     if data is None:
-        return _redeem_cors(request, flask_json({"error": CODE_REFUSED}, 400))
+        return _code_refused(request, 400)
     origin = (request.headers.get("Origin") or "").rstrip("/")
     if origin != data.get("origin"):
         logger.warning("Hand-off code refused: redeemed from %r, handed to %r", origin, data.get("origin"))
-        return _redeem_cors(request, flask_json({"error": CODE_REFUSED}, 403))
+        return _code_refused(request, 403)
     return _redeem_cors(request, flask_json({"token": data["token"]}))
 
 

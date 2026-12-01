@@ -413,7 +413,11 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
 - **One-time codes** (gap 4): `POST /api/handoff/redeem` `{"code"}` answers `{"token"}` once, to
   the origin the code was handed to; used, lapsed or forged is 400, another origin 403 (and the
   code is spent), always one sentence; CORS for the four front ends, `Cache-Control: no-store`.
-  Neither code nor token is logged.
+  Neither code nor token is logged. Each refusal logs one line and no Django "Bad Request:"
+  (2026-12-01): a used or run-out code at INFO (`hub/parked.py` - a page left open on its
+  `?code=` and reloaded is ordinary), a forged or malformed one and another origin at WARNING.
+  Since `@minty/shared` v0.43 the landing takes the code out of the address at once and goes
+  back through the hand-off by itself after a 400, once a minute per tab.
   Flask's `/entity/<co>/billing-relogin` was not moved (no caller).
 - The entitlement claims in the token are a hint only: minty-payment-request-api re-reads
   `entity_function_map` (`GET /api/auth/entitlements`) and the database decides what a module shows.

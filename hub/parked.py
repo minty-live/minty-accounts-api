@@ -5,6 +5,8 @@ Three users: the code sign-in's hand-off (``hub/email_signin.py``, gap 1, 2026-1
 one-time code an app swaps for its token (``hub/handoffs.py``, gap 4, 2026-11-09) and a Xero
 login nobody holds, waiting for its sign-up (``hub/email_signin.py``, 2026-11-26). Expiry is held
 twice - on the row and on the signature - so neither a stale row nor an old link outlives it.
+An expired or spent key is ordinary (a reload, an old tab) and logged at INFO; a forged one at
+WARNING (2026-12-01).
 """
 
 from __future__ import annotations
@@ -32,8 +34,8 @@ def park(data: dict, *, salt: str, max_age: int) -> str:
 def _row_key(signed: str, *, salt: str, max_age: int, what: str) -> str | None:
     try:
         return str(signing.loads(signed, salt=salt, max_age=max_age))
-    except signing.SignatureExpired:
-        logger.warning("%s: expired (older than %ss)", what, max_age)
+    except signing.SignatureExpired:  # an old link or a reloaded page: ordinary, so INFO
+        logger.info("%s: expired (older than %ss)", what, max_age)
     except signing.BadSignature:
         logger.warning("%s: bad signature", what)
     return None
@@ -47,7 +49,7 @@ def peek(signed: str, *, salt: str, max_age: int, what: str) -> dict | None:
         return None
     data = SessionStore(session_key=key).load().get(PARKED_KEY)
     if not data:
-        logger.warning("%s: already used or lapsed", what)
+        logger.info("%s: already used or lapsed", what)
         return None
     return data
 
@@ -61,6 +63,6 @@ def redeem(signed: str, *, salt: str, max_age: int, what: str) -> dict | None:
     data = SessionStore(session_key=key).load().get(PARKED_KEY)
     deleted, _ = Session.objects.filter(session_key=key).delete()
     if not data or not deleted:
-        logger.warning("%s: already used or lapsed", what)
+        logger.info("%s: already used or lapsed", what)
         return None
     return data

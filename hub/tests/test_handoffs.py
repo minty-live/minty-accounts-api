@@ -388,6 +388,40 @@ def test_neither_code_nor_token_is_ever_logged(db, caplog):
     assert code not in logged and "the.module.jwt" not in logged
 
 
+def _redeem_lines(caplog):
+    """Django's own lines, and ours but the access line (``POST /api/handoff/redeem 400 …``)."""
+    return [(r.name, r.levelname, r.getMessage()) for r in caplog.records
+            if r.name == "django.request"
+            or (r.name == "minty-accounts-api" and "/api/handoff/redeem" not in r.getMessage())]
+
+
+def test_a_used_or_run_out_code_is_one_info_line_and_no_bad_request_warning(db, caplog, monkeypatch):
+    """Production, 2026-11-27: a page left open on its ``?code=`` reloads it - ordinary, not a fault."""
+    code = handoffs.park_token("t", PAY)
+    assert redeem(code).status_code == 200
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert redeem(code).status_code == 400
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", "Hand-off code: already used or lapsed")]
+    stale = handoffs.park_token("t", PAY)
+    monkeypatch.setattr(handoffs, "CODE_MAX_AGE", -1)
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert redeem(stale).status_code == 400
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", "Hand-off code: expired (older than -1s)")]
+
+
+def test_a_forged_code_or_another_origin_stays_a_warning_without_djangos_line(db, caplog):
+    with caplog.at_level("INFO"):
+        assert redeem("forged").status_code == 400
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "WARNING", "Hand-off code: bad signature")]
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert redeem(handoffs.park_token("t", PAY), HUB).status_code == 403
+    assert _redeem_lines(caplog) == [
+        ("minty-accounts-api", "WARNING", f"Hand-off code refused: redeemed from {HUB!r}, handed to {PAY!r}")]
+
+
 # ---- out: POST only (gap 3) ---------------------------------------------------------------------
 
 
