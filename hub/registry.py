@@ -73,16 +73,20 @@ DOCUMENT_KINDS = (TERMS, PRIVACY)
 # shows. Change them together — this one decides which version a consent row
 # may name, and a skew means nobody can agree (minty-web's gate fails open and
 # says so loudly rather than record an agreement to wording nobody read).
-CURRENT_TERMS_VERSION = os.environ.get("CURRENT_TERMS_VERSION", "beta-1")
-CURRENT_PRIVACY_VERSION = os.environ.get("CURRENT_PRIVACY_VERSION", "beta-1")
+#
+# 2026-11-28 since 2026-12-01 (the owner's T&C rework): the General T&C and
+# Privacy Policy of 28 Nov 2026, operated by Daily Minty Limited. Whoever agreed
+# to beta-1 is asked again (accepted: the data is reloaded from live at cutover).
+CURRENT_TERMS_VERSION = os.environ.get("CURRENT_TERMS_VERSION", "2026-11-28")
+CURRENT_PRIVACY_VERSION = os.environ.get("CURRENT_PRIVACY_VERSION", "2026-11-28")
 
 # Whether an unpinned (draft) document shows its "this wording is not final"
 # banner on the acceptance panel: in development only. APP_ENV=development is
 # the one switch for every development-only feature (owner, 2026-11-20; it
-# replaced LEGAL_SHOW_DRAFT_BANNER), so production never shows it. terms/beta-1
-# is pinned since 2026-09-18 and shows no banner anywhere; privacy/beta-1 is
-# still a placeholder draft. minty-web's /terms and /privacy pages follow the
-# same rule (lib/legal/registry.server.ts).
+# replaced LEGAL_SHOW_DRAFT_BANNER), so production never shows it. The live
+# 2026-11-28 pair is pinned and shows no banner anywhere; privacy/beta-1 (no
+# longer live) is a placeholder draft. minty-web's pages follow the same rule
+# (lib/legal/registry.server.ts).
 SHOW_DRAFT_BANNER = is_development()
 
 # Whether sign-up REFUSES to create an account without agreement.
@@ -153,8 +157,11 @@ class ManifestEntry:
 # minty-web), never an edit of the existing one, or every consent row pointing
 # at it looks tampered with.
 #
-# privacy/beta-1 is UNPINNED on purpose: it is a placeholder awaiting the
-# actual policy text (runbook open decision #1).
+# privacy/beta-1 is UNPINNED on purpose: it was a placeholder awaiting the
+# actual policy text (runbook open decision #1), which is privacy/2026-11-28.
+#
+# terms/2026-11-28 and privacy/2026-11-28 (the owner's documents of 28 Nov 2026)
+# were pinned on 2026-12-01 with minty-web's fingerprints.
 MANIFEST: dict[tuple[str, str], ManifestEntry] = {
     (TERMS, "beta-1"): ManifestEntry(
         kind=TERMS,
@@ -169,6 +176,20 @@ MANIFEST: dict[tuple[str, str], ManifestEntry] = {
         sha256=None,
         effective_date=None,
         is_pinned=False,
+    ),
+    (TERMS, "2026-11-28"): ManifestEntry(
+        kind=TERMS,
+        version="2026-11-28",
+        sha256="9becec320755cc43acec99244f2497f19fd9e7bea57234592cf4e71e7e8bac30",
+        effective_date="28 November 2026",
+        is_pinned=True,
+    ),
+    (PRIVACY, "2026-11-28"): ManifestEntry(
+        kind=PRIVACY,
+        version="2026-11-28",
+        sha256="7cbb14ef7bc71e70aad7fd45af40cde50298939a1b0be8b5835cdf5c3fbad034",
+        effective_date="28 November 2026",
+        is_pinned=True,
     ),
 }
 

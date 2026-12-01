@@ -186,6 +186,33 @@ def test_nothing_is_owed_once_agreed_and_an_older_agreement_reads_as_an_update(d
     assert call("get", "/api/me/terms", me).json() == {"owed": False}
 
 
+def test_the_28_november_2026_terms_are_asked_for_and_a_beta_1_agreement_reads_as_an_update(db):
+    # 2026-12-01: the owner's General T&C and Privacy Policy of 28 Nov 2026 are the live versions, with
+    # minty-web's pinned fingerprints; whoever agreed to beta-1 is asked again.
+    assert (registry.current_version(registry.TERMS), registry.current_version(registry.PRIVACY)) == (
+        "2026-11-28", "2026-11-28")
+    terms = registry.get_version(registry.TERMS, "2026-11-28")
+    assert (terms.sha256, terms.effective_date, terms.is_pinned) == (
+        "9becec320755cc43acec99244f2497f19fd9e7bea57234592cf4e71e7e8bac30", "28 November 2026", True)
+    privacy = registry.get_version(registry.PRIVACY, "2026-11-28")
+    assert (privacy.sha256, privacy.effective_date, privacy.is_pinned) == (
+        "7cbb14ef7bc71e70aad7fd45af40cde50298939a1b0be8b5835cdf5c3fbad034", "28 November 2026", True)
+    assert registry.get_version(registry.TERMS, "beta-1").sha256 == (
+        "c90a335ed1b5b8cf5d8f5dc6702117418878594053ef3c0720b7816182c7c438")
+    assert registry.verify_manifest() == []
+
+    me = make_user()
+    TermsConsent.objects.create(user_id=me.id, terms_version="beta-1", document_hash="h", source="hub")
+    body = call("get", "/api/me/terms", me).json()
+    assert (body["owed"], body["document"]["version"], body["is_update"], body["previous_version"]) == (
+        True, "2026-11-28", True, "beta-1")
+    resp = call("post", "/api/me/terms/accept", me,
+                {"accepted": True, "terms_version": "2026-11-28", "document_hash": terms.sha256})
+    assert resp.json() == {"ok": True, "terms_version": "2026-11-28"}
+    row = TermsConsent.objects.get(user_id=me.id, terms_version="2026-11-28")
+    assert row.document_hash == terms.sha256
+
+
 def test_accepting_records_a_hub_consent_with_the_manifests_fingerprint_once(db):
     me = make_user()
     sha = registry.get_current(registry.TERMS).sha256

@@ -341,7 +341,10 @@ acceptance, and the page they were trying to reach is not remembered.
 - A live version with no manifest entry gates nobody, logged as an error; a failure of the gate
   itself lets the request through, loudly (an outage is worse than a briefly skipped backstop).
 - The versions are `hub/registry.py`'s (`CURRENT_TERMS_VERSION`, `CURRENT_PRIVACY_VERSION`,
-  `REQUIRE_TERMS_AT_SIGNUP`); minty-web holds the text.
+  `REQUIRE_TERMS_AT_SIGNUP`); minty-web holds the text. Both versions are **`2026-11-28`** since
+  2026-12-01 (the owner's General T&C and Privacy Policy of 28 Nov 2026, Daily Minty Limited,
+  pinned with minty-web's fingerprints); whoever agreed to `beta-1` is asked again, as an update.
+  Setting both back to `beta-1` on the host is the rollback.
 
 ## 5. Roles and permissions
 
