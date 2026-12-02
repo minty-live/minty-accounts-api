@@ -83,6 +83,16 @@ def test_onboardings_refusal_comes_back_as_it_is(shop, onboarding):
     assert onboarding.asked[-1][:2] == ("DELETE", f"accounts/{account_id}")
 
 
+def test_a_contact_is_never_deleted_the_address_has_no_delete(shop, onboarding):
+    """Contacts are archived, never deleted (owner, 2026-12-02); accounts keep their delete."""
+    contact_id = uuid.uuid4()
+    resp = call("delete", f"{CONTACTS}/{contact_id}", shop["admin"], shop["entity"].id)
+    assert resp.status_code == 405
+    assert onboarding.asked == []
+    onboarding.answer = (200, {"message": "Rent deleted."})
+    assert call("delete", f"{ACCOUNTS}/{uuid.uuid4()}", shop["admin"], shop["entity"].id).status_code == 200
+
+
 def test_a_bad_id_a_stranger_and_a_wrong_method_stop_here(shop, onboarding):
     assert call("patch", f"{ACCOUNTS}/nope", shop["admin"], shop["entity"].id, {}).status_code == 404
     assert call("get", ACCOUNTS, shop["admin"], shop["other"].id).status_code == 200  # their other company

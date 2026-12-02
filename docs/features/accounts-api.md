@@ -564,7 +564,9 @@ pointing at nothing.
   clears every mark - Xero's details win at the sync right after. An account or contact archived in Minty
   while disconnected (Minty's mark: `record_status` archived, Xero's status still ACTIVE) comes back at
   the sync while Xero has it (`apply_accounts` turns its pickers' rows on again; `apply_contacts`
-  `restored`), as one deleted comes back as a Xero row: a connected company's chart is Xero's. Settings'
+  `restored`), as one deleted comes back as a Xero row: a connected company's chart is Xero's. A linked
+  contact archived in Settings while live is archived in Xero too (onboarding-api, owner 2026-12-02), so
+  it stays archived. Settings'
   renames relabel the bills on them (`hub/company_chart._relabel_bills` → `bill_text`). The
   scope (`scope_accounts`) is every active account (the user, 2026-11-24: a reconnect shows them all;
   the ones linked to the current organisation prefilled - `_prefill_links`); `first` is the company's
@@ -601,6 +603,7 @@ pointing at nothing.
 ## Settings' accounts and contacts (owner, 2026-11-12)
 
 `/api/me/company/accounts[/<id>]` (GET, POST / PATCH, DELETE) and `/api/me/company/contacts[/<id>]`
+(GET, POST / PATCH - no DELETE, 405: a contact is archived, never deleted; owner, 2026-12-02)
 (`hub/company_chart.py`): the hub's door to minty-onboarding-api, which holds the ONE implementation
 (the owner's choice that day - its account rules and side effects, the Xero writes, who owns what;
 its `/api/internal/chart/*`, `docs/features/wizard-api.md`). Here: the person's token, the company
@@ -686,7 +689,8 @@ step, Try again, "map it now"); merging is the Settings Merge, or Minty followin
     code are still not refreshed.
 - **A contact archived in Xero (C4)**: `POST /api/internal/xero/contacts/<id>/relink {xero_contact_id,
   reason}` (assertion scope `xero-contact-relink`; `merge.relink_contact`) - Petty Cash's and Payment
-  Requests' publish follow Xero's merge (`merged_in_xero`, no prompt) and their "map it now" (`user`).
+  Requests' publish follow Xero's merge (`merged_in_xero`, no prompt). Their "map it now" is gone since
+  2026-12-02: publish restores an archived contact in Xero instead (owner); the `user` reason has no caller left.
   The Xero contact already a different Minty contact: following Xero's merge, the two are merged (the
   user's rule); a person's "map it now" is refused, 409 `CONTACT_TAKEN` (matching never merges, the user
   2026-11-25). A contact the company deleted holding it: 409.

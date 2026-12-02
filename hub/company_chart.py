@@ -146,7 +146,8 @@ def company_contact(request: HttpRequest, contact_id: str) -> HttpResponse:
     contact_id = _uuid(contact_id)
     if contact_id is None and request.method != "OPTIONS":
         return refuse(request, "That contact isn't in this company. Reload the list and try again.", 404)
-    return _door(request, ("PATCH", "DELETE"), f"contacts/{contact_id}")
+    # no DELETE: a contact is archived, never deleted (owner, 2026-12-02)
+    return _door(request, ("PATCH",), f"contacts/{contact_id}")
 
 
 #: Archive takes a row off every picker - the delete right; restore brings one back - the add right
