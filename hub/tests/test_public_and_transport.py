@@ -21,9 +21,24 @@ from hub.transport import cors_origin, guard
 WEB = "http://localhost:3000"
 
 
-def make_user(email="owner@test.com", *, approved=True, xero_email=None) -> User:
-    return User.objects.create(id=uuid.uuid4(), email=email, username=email, password="x", first_name="Olive",
+def make_user(email="owner@test.com", *, approved=True, xero_email=None, agreed=True) -> User:
+    """A person; ``agreed`` records the live Terms (the T&C rework, 2026-12-02: whoever owes them
+    reaches nothing but the acceptance panel)."""
+    user = User.objects.create(id=uuid.uuid4(), email=email, username=email, password="x", first_name="Olive",
                                last_name="Owner", approved=approved, xero_email=xero_email)
+    if agreed:
+        agree_to_live_terms(user)
+    return user
+
+
+def agree_to_live_terms(user: User) -> None:
+    from minty_db.models import TermsConsent
+
+    from hub import registry
+
+    TermsConsent.objects.get_or_create(user_id=user.id, terms_version=registry.current_version(registry.TERMS),
+                                       defaults={"document_hash": registry.get_current(registry.TERMS).sha256,
+                                                 "source": "hub"})
 
 
 def token(user_id, **claims) -> str:
@@ -84,7 +99,7 @@ def _status(body):
 
 
 def test_an_invitee_who_agreed_to_this_version_is_not_asked_again(invited):
-    person = make_user("new@test.com")
+    person = make_user("new@test.com", agreed=False)
     TermsConsent.objects.create(user_id=person.id, terms_version=registry.current_version(registry.TERMS),
                                 document_hash="h", source="hub")
     assert _status({"invite": "secret-token"}) == {"terms_required": False,
@@ -92,7 +107,7 @@ def test_an_invitee_who_agreed_to_this_version_is_not_asked_again(invited):
 
 
 def test_an_xero_email_counts_as_the_same_person(invited):
-    person = make_user("someone@else.com", xero_email="NEW@test.com")
+    person = make_user("someone@else.com", xero_email="NEW@test.com", agreed=False)
     TermsConsent.objects.create(user_id=person.id, terms_version=registry.current_version(registry.TERMS),
                                 document_hash="h", source="hub")
     assert _status({"invite": "secret-token"})["terms_required"] is False
@@ -100,7 +115,7 @@ def test_an_xero_email_counts_as_the_same_person(invited):
 
 @pytest.mark.parametrize("body", [{}, {"invite": "unknown"}, ["x"], {"invite": "secret-token"}])
 def test_anything_unclear_fails_safe_to_required(invited, body):
-    make_user("new@test.com")  # exists, but never agreed
+    make_user("new@test.com", agreed=False)  # exists, but never agreed
     assert _status(body)["terms_required"] is True
 
 

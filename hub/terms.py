@@ -8,6 +8,11 @@ not ticked is 400; the version changed while the panel sat open is 409 ``version
 client re-reads); a client fingerprint that differs from the manifest's is 409
 ``document_mismatch`` (two deploys out of step - nothing recorded); no manifest entry is 500.
 
+**Fail closed** (the T&C rework, 2026-12-02): :func:`owes_terms` is the one yes/no every door asks
+- the cookie gate, the hub's bearer routes, the onboarding door and the session touch every other
+API relies on. A live version with no manifest entry, or any failure of the check, is "owed": an
+error is never read as "nothing owed".
+
 The recorded fingerprint is the manifest's, never the client's. The row says where the agreement
 was given (``source = "hub"``) and keeps the first ``X-Forwarded-For`` address and the user agent
 as supporting detail only: that header is client-supplied. Idempotent: one row per person and
@@ -31,12 +36,29 @@ logger = logging.getLogger("minty-accounts-api")
 SOURCE_HUB = "hub"
 
 
+class TermsUnavailableError(RuntimeError):
+    """The live Terms cannot be asked for (no manifest entry or fingerprint)."""
+
+
+def owes_terms(user_id) -> bool:
+    """Whether ``user_id`` still owes the live Terms - True also when that cannot be told (fail
+    closed, logged at ERROR)."""
+    try:
+        return terms_owed(user_id) is not None
+    except Exception:
+        logger.exception("Terms check failed for user=%s; treated as owed", user_id)
+        return True
+
+
 def terms_owed(user_id) -> dict | None:
-    """What the person still has to agree to, or None (nothing owed, or the live version has no
-    manifest entry - nobody is asked to agree to what can't be recorded)."""
+    """What the person still has to agree to, or None when nothing is owed. A live version with no
+    manifest entry raises (:class:`TermsUnavailableError`): it can be neither agreed to nor waved
+    through."""
     document = registry.get_current(registry.TERMS)
     version = registry.current_version(registry.TERMS)
-    if document is None or TermsConsent.objects.filter(user_id=user_id, terms_version=version).exists():
+    if document is None or not document.sha256:
+        raise TermsUnavailableError(f"the live Terms {version!r} have no manifest fingerprint")
+    if TermsConsent.objects.filter(user_id=user_id, terms_version=version).exists():
         return None
     previous = TermsConsent.objects.filter(user_id=user_id).order_by("-accepted_at").first()
     return {"document": document, "is_update": previous is not None,

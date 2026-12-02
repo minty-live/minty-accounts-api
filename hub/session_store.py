@@ -16,10 +16,13 @@ person in the hub. Going from ``sid`` to key needs ``SECRET_KEY``, which already
 
 **The touch.** ``POST /api/internal/session/touch {"sid"}`` - a Minty backend's service assertion,
 scoped ``session-touch`` (``minty_shared.tokens.session_alive``, at most once a minute per sid per
-process): 200 ``{"alive": true}`` and the row's expiry pushed on (the data is never rewritten, so a
+process): 200 ``{"alive": true, "terms_owed": <bool>}`` and the row's expiry pushed on (the data is never rewritten, so a
 hub request saving at the same moment loses nothing); 410 when the sign-in has ended - signed out,
 60 idle minutes, the person gone or switched off, or no such sign-in. The caller then refuses the
 token (401), and each app's 401 path hands the person over again, which reaches the sign-in page.
+``terms_owed`` (the T&C rework, 2026-12-02) is ``hub.terms.owes_terms`` - true also when it cannot
+be told - and the caller refuses the request with 403 ``terms_acceptance_required``
+(``minty_shared.tokens.TermsOwedError``, v0.30).
 """
 
 from __future__ import annotations
@@ -82,22 +85,27 @@ class SessionStore(DbSessionStore):
         return super().get_expiry_age(**kwargs)
 
 
-def touch(sid: str) -> bool:
-    """Keep the sign-in ``sid`` names alive: True, its row's expiry pushed on; False when it has
-    ended (no live row, another sign-in's row, or the person gone or switched off)."""
+def touched_user(sid: str) -> str | None:
+    """Keep the sign-in ``sid`` names alive: its person's id, the row's expiry pushed on; None when
+    it has ended (no live row, another sign-in's row, or the person gone or switched off)."""
     key = session_key_for(sid)
     now = timezone.now()
     row = Session.objects.filter(session_key=key, expire_date__gt=now).first()
     if row is None:
-        return False
+        return None
     data = SessionStore().decode(row.session_data)
     if data.get("login_sid") != sid:
-        return False
+        return None
     user_id = data.get("user_id")
     if not user_id or not User.objects.filter(id=user_id, approved=True).exists():
-        return False
+        return None
     Session.objects.filter(session_key=key).update(expire_date=now + timedelta(seconds=settings.SESSION_COOKIE_AGE))
-    return True
+    return str(user_id)
+
+
+def touch(sid: str) -> bool:
+    """:func:`touched_user` as a yes/no - the hub's own bearer routes' question."""
+    return touched_user(sid) is not None
 
 
 def _authenticated(request: HttpRequest) -> bool:
@@ -125,7 +133,10 @@ def internal_session_touch(request: HttpRequest) -> HttpResponse:
     sid = body.get("sid") if isinstance(body, dict) else None
     if not isinstance(sid, str) or not sid or len(sid) > SID_MAX_LENGTH:
         return flask_json({"error": NO_SID, "fields": {"sid": NO_SID}}, 422)
-    if not touch(sid):
+    user_id = touched_user(sid)
+    if user_id is None:
         logger.info("session touch: the sign-in has ended")
         return flask_json({"error": ENDED}, 410)
-    return flask_json({"alive": True})
+    from hub.terms import owes_terms  # hub.terms -> hub.transport -> this module
+
+    return flask_json({"alive": True, "terms_owed": owes_terms(user_id)})

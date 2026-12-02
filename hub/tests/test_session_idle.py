@@ -85,7 +85,7 @@ def test_a_live_session_is_kept_alive(db):
     store, sid = signed_in_store(make_user())
     Session.objects.filter(session_key=store.session_key).update(expire_date=timezone.now() + timedelta(minutes=2))
     resp = touch(sid)
-    assert (resp.status_code, resp.json()) == (200, {"alive": True})
+    assert (resp.status_code, resp.json()) == (200, {"alive": True, "terms_owed": False})
     assert expiry(store) - timezone.now() > timedelta(minutes=59)
     # The data is untouched: only the expiry moves.
     assert SessionStore(store.session_key).load()[session.USER_KEY] == str(store[session.USER_KEY])

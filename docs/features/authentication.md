@@ -276,7 +276,8 @@ the step or form open at that moment is lost.
   gives it a fresh sid and the derived key; the old row is deleted) - nobody is signed out for it.
 - **`POST /api/internal/session/touch {"sid"}`** (`hub/session_store.py`): a Minty backend's
   service assertion, scoped `session-touch` (anything else 401 `{"error": "Unauthorized"}`).
-  200 `{"alive": true}` and the row's expiry pushed on - only `expire_date` is updated, never the
+  200 `{"alive": true, "terms_owed": <bool>}` (`terms_owed` since 2026-12-02, section 4: true
+  also when it cannot be told) and the row's expiry pushed on - only `expire_date` is updated, never the
   data, so a hub request saving at the same moment loses nothing; **410** `{"error": "This
   sign-in has ended."}` for no live row, a row whose `login_sid` is another, or a person gone or
   switched off; 422 for a missing or malformed `sid`; GET 405.
@@ -336,10 +337,23 @@ acceptance, and the page they were trying to reach is not remembered.
   three code-sign-in routes, `/logout`, the invitation link and its logo, `/entity`, the public
   legal routes, minty-web's two Terms routes, and Xero's `/callback` (its start routes stay gated,
   so only a flow begun while agreed lands there; Flask gated it and lost a connect already granted
-  at Xero). Nobody signed in, and the bearer routes (no cookie), are untouched.
+  at Xero). Nobody signed in is untouched.
 - The answer is cached in the session per version, so a new version re-asks everyone.
-- A live version with no manifest entry gates nobody, logged as an error; a failure of the gate
-  itself lets the request through, loudly (an outage is worse than a briefly skipped backstop).
+- **Fail closed (the T&C rework, 2026-12-02):** `hub.terms.owes_terms` is the one question every
+  door asks, and a live version with no manifest entry or any failure of the check counts as
+  owed (logged at ERROR) - the reverse of Flask's "an outage is worse than a skipped backstop".
+  The service refuses to start when the version it asks for has no manifest entry or a Terms
+  version has no fingerprint (`registry.manifest_problems()`, checked as the gate is built).
+- **The bearer routes too:** the hub's `/api/me/*` routes and the onboarding door answer a person
+  who owes the Terms with 403 `{"error": "Accept Minty's terms to continue.", "code":
+  "terms_acceptance_required"}` (`minty_shared.tokens.terms_owed_body`), except `/api/me/terms` and
+  `/api/me/terms/accept` (`transport.TERMS_OPEN`). "Nothing owed" is remembered per person and
+  version for a minute in each process; "owed" never is, so the first call after accepting passes.
+  A token handed out by `/entity` to someone who owes the Terms therefore opens only the panel.
+- **Every other API:** `POST /api/internal/session/touch` answers `{"alive": true, "terms_owed":
+  <bool>}` (section 3.3), and minty-shared-py v0.30's `session_alive` raises `TermsOwedError` -
+  each API answers 403 with the same body - unless `terms_owed` is explicitly `false`. Only "alive
+  and nothing owed" is remembered there too.
 - The versions are `hub/registry.py`'s (`CURRENT_TERMS_VERSION`, `CURRENT_PRIVACY_VERSION`,
   `REQUIRE_TERMS_AT_SIGNUP`); minty-web holds the text. Both versions are **`2026-11-28`** since
   2026-12-01 (the owner's General T&C and Privacy Policy of 28 Nov 2026, Daily Minty Limited,

@@ -14,6 +14,12 @@ the Flask retirement, 2026-11-06).
   person to sign in, instead of renewing quietly.
 - **The person** must exist and be ``approved``; otherwise 401 ``{"error": "unauthorized"}``, which
   minty-web answers by fetching a fresh token.
+- **The Terms** (the T&C rework, 2026-12-02, fail closed): a person who still owes the live Terms -
+  or cannot be shown not to (``hub.terms.owes_terms``) - gets 403 ``terms_owed_body()`` (``code:
+  "terms_acceptance_required"``) from every route but ``/api/me/terms`` and its accept
+  (``TERMS_OPEN``), and the app shows the acceptance panel. "Nothing owed" is remembered per person
+  and live version for a minute (:func:`terms_refused`); "owed" never is, so the first call after
+  accepting passes.
 - **CORS:** the request's ``Origin`` is echoed when it is one of the three front ends, an
   ``EXTRA_FRONTEND_ORIGINS`` entry for them, or a preview-set host for them; otherwise minty-web's
   (the browser then refuses the stranger). ``Vary: Origin``, no credentials. Every refusal carries
@@ -27,6 +33,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 import uuid
 
 import jwt
@@ -137,6 +145,48 @@ def bearer_claims(request: HttpRequest) -> dict | None:
     return claims
 
 
+#: The hub routes a person who owes the Terms may still call: reading and accepting them.
+TERMS_OPEN = frozenset({"terms_status", "terms_accept"})
+#: How long "this person owes nothing for this version" is remembered in this process.
+TERMS_CLEARED_SECONDS = 60
+_CLEARED_LIMIT = 4096
+_cleared: dict[tuple[str, str], float] = {}
+_cleared_lock = threading.Lock()
+
+
+def forget_cleared_terms() -> None:
+    """Tests: forget every remembered "nothing owed"."""
+    with _cleared_lock:
+        _cleared.clear()
+
+
+def terms_refused(request: HttpRequest, user_id: str) -> bool:
+    """Whether this call must be refused because ``user_id`` owes the live Terms (see the module
+    note). Never for the routes in ``TERMS_OPEN``."""
+    from hub import registry
+    from hub.terms import owes_terms  # hub.terms imports this module
+
+    match = request.resolver_match
+    if match is not None and match.url_name in TERMS_OPEN:
+        return False
+    key = (str(user_id), registry.current_version(registry.TERMS))
+    now = time.monotonic()
+    with _cleared_lock:
+        if _cleared.get(key, 0.0) > now:
+            return False
+    if owes_terms(user_id):
+        logger.info("hub call refused: the Terms are owed")
+        return True
+    with _cleared_lock:
+        if len(_cleared) >= _CLEARED_LIMIT:
+            for stale in [k for k, until in _cleared.items() if until <= now]:
+                del _cleared[stale]
+            if len(_cleared) >= _CLEARED_LIMIT:
+                _cleared.clear()
+        _cleared[key] = now + TERMS_CLEARED_SECONDS
+    return False
+
+
 def bearer_user_id(request: HttpRequest) -> str | None:
     claims = bearer_claims(request)
     user_id = claims.get("user_id") if claims else None
@@ -151,6 +201,8 @@ def guard(request: HttpRequest) -> tuple[HttpResponse | None, User | None]:
     user = User.objects.filter(id=user_id).first() if user_id and _is_uuid(user_id) else None
     if user is None or not user.approved:
         return respond(request, {"error": "unauthorized", **tokens.unauthorized_reason(request)}, 401), None
+    if terms_refused(request, user.id):
+        return respond(request, tokens.terms_owed_body(), 403), None
     return None, user
 
 

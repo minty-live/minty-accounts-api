@@ -42,7 +42,8 @@ file here any more. What catches a divergence:
   1. minty-web's `lib/legal/__tests__/registry.test.ts` — re-hashes every `.md`
      and holds `c90a335e…` as a frozen literal.
   2. `tests/test_legal_manifest.py` — this table's invariants.
-  3. `verify_manifest()` at startup — a live version with no manifest entry.
+  3. `manifest_problems()` at startup — the Terms gate refuses to start on a
+     live version with no manifest entry, or a Terms version with no fingerprint.
   4. The stack e2e job — the two RUNNING services compared.
   5. `POST /api/me/terms/accept`'s 409 `document_mismatch` — the last line.
 
@@ -69,10 +70,11 @@ DOCUMENT_KINDS = (TERMS, PRIVACY)
 # mechanism for a Terms revamp, so change it only for meaningful revisions.
 # A typo fix gets a new file and leaves this alone.
 #
-# minty-web has the same two settings, for which version its `/terms` page
-# shows. Change them together — this one decides which version a consent row
-# may name, and a skew means nobody can agree (minty-web's gate fails open and
-# says so loudly rather than record an agreement to wording nobody read).
+# minty-web has the same two settings, for which version the Legal centre
+# shows (its `/api/legal/<kind>/current`). Change them together — this one
+# decides which version a consent row may name, and a skew means nobody can
+# agree (`/api/me/terms/accept` answers 409 `document_mismatch` rather than
+# record an agreement to wording nobody read).
 #
 # 2026-11-28 since 2026-12-01 (the owner's T&C rework): the General T&C and
 # Privacy Policy of 28 Nov 2026, operated by Daily Minty Limited. Whoever agreed
@@ -219,37 +221,32 @@ def previous_version(kind: str, version: str) -> str | None:
     return versions[index - 1] if index > 0 else None
 
 
+def manifest_problems() -> list[str]:
+    """What would make the Terms unagreeable - a ``terms`` version with no fingerprint, or a live
+    version with no entry - without logging anything. The Terms gate refuses to start on any of
+    them (``hub/terms_gate.py``, the T&C rework 2026-12-02)."""
+    problems = [f"{kind}/{version}: no fingerprint — a consent for it could not be recorded"
+                for (kind, version), entry in MANIFEST.items() if kind == TERMS and not entry.sha256]
+    problems += [f"{kind}: CURRENT version {current_version(kind)!r} is not in the manifest"
+                 for kind in DOCUMENT_KINDS if get_current(kind) is None]
+    return problems
+
+
 def verify_manifest() -> list[str]:
-    """Check the manifest's own invariants. Returns the problems.
+    """:func:`manifest_problems`, logged at ERROR, plus a warning per unpinned (draft) version.
 
-    Called at startup. It CANNOT verify the wording — the files are minty-web's
-    (see the module docstring), and a document edited in place is caught by
-    minty-web's tests and by the stack e2e job, not here. What it does catch is
-    a live version this app has no entry for, which would make the Terms
-    unagreeable, and a `terms` version with no fingerprint to record.
+    It CANNOT verify the wording — the files are minty-web's (see the module
+    docstring), and a document edited in place is caught by minty-web's tests
+    and by the stack e2e job, not here.
     """
-    problems: list[str] = []
-
     for (kind, version), entry in MANIFEST.items():
-        if kind == TERMS and not entry.sha256:
-            problems.append(
-                f"{kind}/{version}: no fingerprint — a consent for it could not be recorded"
-            )
         if not entry.is_pinned:
             logger.warning(
                 f"Legal: {kind}/{version} is UNPINNED (draft). "
                 "Pin it here and in minty-web's lib/legal/registry.server.ts "
                 "before this version is published."
             )
-
-    # A live version with no entry at all: the acceptance panel has nothing to
-    # ask for, and the gate lets everyone through (it fails open).
-    for kind in DOCUMENT_KINDS:
-        if get_current(kind) is None:
-            problems.append(
-                f"{kind}: CURRENT version {current_version(kind)!r} is not in the manifest"
-            )
-
+    problems = manifest_problems()
     for problem in problems:
         logger.error(f"Legal: {problem}")
     return problems

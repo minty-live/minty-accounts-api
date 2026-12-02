@@ -4,7 +4,8 @@ retirement, 2026-11-06). minty-onboarding-api forwards its caller's own token to
 minty-subscription-api's "invite an admin" forwards to ``/invite``.
 
 - **The door** is Flask's onboarding one: any valid Minty token (no scope check). A missing or bad
-  token is 401 ``{"error": "Unauthorized"}``. CORS answers the onboarding app (``ONBOARDING_WEB_URL``,
+  token is 401 ``{"error": "Unauthorized"}``; a person who owes the Terms is 403
+  ``terms_acceptance_required`` (``hub.transport.terms_refused``, the T&C rework 2026-12-02). CORS answers the onboarding app (``ONBOARDING_WEB_URL``,
   its ``EXTRA_FRONTEND_ORIGINS`` entry or its preview sets) with ``GET, POST, PUT, OPTIONS``.
   Each route then checks the company it is given, by permission.
 - ``POST /api/onboarding/modules`` ``{entity_id, modules: [...]}`` (or the older ``module``):
@@ -35,7 +36,7 @@ from hub import invitations
 from hub.company import held_elsewhere_sentence
 from hub.policy import Permission, can_manage_role_assignment_for_entity, has_permission
 from hub.rules import invite_address_error
-from hub.transport import bearer_user_id, cors_origin
+from hub.transport import bearer_user_id, cors_origin, terms_refused
 from xero.services.disconnect import disconnect_entity_from_xero, disconnect_onboarding_entity
 
 logger = logging.getLogger("minty-accounts-api")
@@ -63,6 +64,8 @@ def _door(request: HttpRequest, methods: tuple[str, ...]):
     user_id = bearer_user_id(request)
     if not user_id:
         return _respond(request, {"error": "Unauthorized", **tokens.unauthorized_reason(request)}, 401), None
+    if terms_refused(request, user_id):
+        return _respond(request, tokens.terms_owed_body(), 403), None
     return None, user_id
 
 

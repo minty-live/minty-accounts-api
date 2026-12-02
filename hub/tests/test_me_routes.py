@@ -171,14 +171,14 @@ LIVE = registry.current_version(registry.TERMS)
 
 def test_a_first_time_reader_is_told_which_version_is_owed(db):
     entry = registry.get_current(registry.TERMS)
-    assert call("get", "/api/me/terms", make_user()).json() == {
+    assert call("get", "/api/me/terms", make_user(agreed=False)).json() == {
         "owed": True, "document": {"version": LIVE, "effective_date": entry.effective_date, "sha256": entry.sha256,
                                    "show_draft_notice": entry.show_draft_notice},
         "is_update": False, "previous_version": None}
 
 
 def test_nothing_is_owed_once_agreed_and_an_older_agreement_reads_as_an_update(db):
-    me = make_user()
+    me = make_user(agreed=False)
     TermsConsent.objects.create(user_id=me.id, terms_version="alpha-0", document_hash="h", source="gate")
     body = call("get", "/api/me/terms", me).json()
     assert (body["is_update"], body["previous_version"]) == (True, "alpha-0")
@@ -201,7 +201,7 @@ def test_the_28_november_2026_terms_are_asked_for_and_a_beta_1_agreement_reads_a
         "c90a335ed1b5b8cf5d8f5dc6702117418878594053ef3c0720b7816182c7c438")
     assert registry.verify_manifest() == []
 
-    me = make_user()
+    me = make_user(agreed=False)
     TermsConsent.objects.create(user_id=me.id, terms_version="beta-1", document_hash="h", source="hub")
     body = call("get", "/api/me/terms", me).json()
     assert (body["owed"], body["document"]["version"], body["is_update"], body["previous_version"]) == (
@@ -214,7 +214,7 @@ def test_the_28_november_2026_terms_are_asked_for_and_a_beta_1_agreement_reads_a
 
 
 def test_accepting_records_a_hub_consent_with_the_manifests_fingerprint_once(db):
-    me = make_user()
+    me = make_user(agreed=False)
     sha = registry.get_current(registry.TERMS).sha256
     for _ in range(2):
         resp = call("post", "/api/me/terms/accept", me, {"accepted": True, "terms_version": LIVE, "document_hash": sha})
@@ -224,7 +224,7 @@ def test_accepting_records_a_hub_consent_with_the_manifests_fingerprint_once(db)
 
 
 def test_a_client_too_old_to_send_a_hash_is_accepted_and_one_with_another_is_refused(db):
-    me = make_user()
+    me = make_user(agreed=False)
     wrong = call("post", "/api/me/terms/accept", me, {"accepted": True, "terms_version": LIVE, "document_hash": "x"})
     assert (wrong.status_code, wrong.json()) == (409, {"error": "document_mismatch"})
     assert not TermsConsent.objects.filter(user_id=me.id).exists()
@@ -237,7 +237,7 @@ def test_a_client_too_old_to_send_a_hash_is_accepted_and_one_with_another_is_ref
     ({"accepted": True, "terms_version": "old"}, 409, {"error": "version_changed", "terms_version": LIVE}),
 ])
 def test_a_refusal_records_nothing(db, body, status, answer):
-    me = make_user()
+    me = make_user(agreed=False)
     resp = call("post", "/api/me/terms/accept", me, body)
     assert (resp.status_code, resp.json()) == (status, answer)
     assert not TermsConsent.objects.filter(user_id=me.id).exists()

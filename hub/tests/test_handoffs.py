@@ -26,14 +26,16 @@ HUB, PAY, PETTY, ONB = (settings.MINTY_WEB_URL, settings.PAYMENT_REQUEST_WEB_URL
 def login(client: Client, user: User, sid: str | None = None, agreed: bool = True) -> Client:
     """A signed-in browser (a session row and its cookie); ``agreed`` records the live Terms. Each
     sign-in its own sid (the session key is derived from it)."""
+    from minty_db.models import TermsConsent
+
+    from hub import registry
+
     sid = sid or f"sid-{uuid.uuid4().hex}"
     if agreed:
-        from minty_db.models import TermsConsent
-
-        from hub import registry
-
         TermsConsent.objects.get_or_create(user_id=user.id, terms_version=registry.current_version(registry.TERMS),
                                            defaults={"document_hash": "h", "source": "hub"})
+    else:
+        TermsConsent.objects.filter(user_id=user.id).delete()
     store = SessionStore()
     store.update({"user_id": str(user.id), "login_sid": sid})
     store.bind(sid)  # the key sign_in gives a session (Phase 9: derived from the sid)
@@ -469,10 +471,5 @@ def test_the_agreement_is_remembered_in_the_session_for_this_version(shop):
     TermsConsent.objects.filter(user_id=shop["owner"].id).delete()
     assert client.get(path)["Location"] != "/entity"  # cached for this version
 
-
-def test_a_broken_gate_lets_the_request_through(shop, monkeypatch):
-    from hub import terms_gate
-
-    monkeypatch.setattr(terms_gate, "terms_owed", lambda user_id: 1 / 0)
-    client = login(Client(), shop["owner"], agreed=False)
-    assert client.get(f"/entity/{ref(shop['entity'])}/modules")["Location"] != "/entity"
+# A broken gate no longer lets the request through (the T&C rework, 2026-12-02): it counts as
+# owed - hub/tests/test_terms_fail_closed.py.
