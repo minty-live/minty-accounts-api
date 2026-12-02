@@ -6,6 +6,7 @@ tests and minty-shared-py's ``tests/test_ai_allowance.py``."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from minty_db.models import AiGrant, AiPolicy, AiRead, Entity, EntityModuleSubscription
@@ -28,7 +29,7 @@ def grants(entity_id):
 @pytest.fixture
 def policy(db):
     return AiPolicy.objects.create(id=1, primary_model="gemini-3.8-flash", backup_model=None,
-                                   default_grant={"tokens": 20000}, limit_rules=[],
+                                   cycle_hkd=Decimal("20"), limit_rules=[],
                                    model_prices={"gemini-3.8-flash": {"input": 0.75, "output": 3.75,
                                                                       "cached_input": 0.075}})
 
@@ -72,21 +73,22 @@ def test_the_list_shows_each_company_s_allowance(shop, policy):
     assert (mine["percent_left"], mine["tokens_used"], mine["tokens_given"]) == (75, 5000, 20000)
     assert (mine["has_grant"], mine["reads"], mine["blocked"]) == (True, 1, False)
     assert mine["last_read_at"] is not None
-    # no module subscription yet: no AI trial to count
-    assert (other["percent_left"], other["tokens_given"], other["has_grant"]) == (0, None, False)
+    # no module subscription yet: no HKD to count
+    assert (other["percent_left"], other["hkd_given"], other["has_grant"]) == (0, None, False)
     assert resp.json()["total"] == 2
 
 
-def test_a_company_on_a_module_trial_shows_the_ai_trial_it_will_get(shop, policy):
-    """The user, 2026-11-27: the AI trial starts with the company's first module trial and is
-    counted before its first read, as the readers count it."""
+def test_a_company_on_a_module_trial_shows_the_hkd_it_will_get(shop, policy):
+    """The user, 2026-12-02: HKD 20 comes with the module trial and is counted before the first
+    read, as the readers count it."""
     EntityModuleSubscription.objects.create(entity_id=shop["other"].id, function_code="PETTY_CASH", phase="trial",
                                             trial_end=datetime.now(UTC) + timedelta(days=29))
 
     rows = {r["name"]: r for r in call("get", LIST, superuser()).json()["companies"]}
 
     other = rows["Other Co"]
-    assert (other["percent_left"], other["tokens_given"], other["has_grant"]) == (100, 20000, False)
+    assert (other["percent_left"], other["has_grant"]) == (100, False)
+    assert (other["hkd_used"], other["hkd_given"], other["tokens_given"]) == ("0", "20.00", None)
 
 
 def test_the_list_finds_a_company_by_name_and_leaves_archived_ones_out(shop, policy):
@@ -132,14 +134,31 @@ def test_a_company_shows_its_grants_newest_first_and_its_reads(shop, policy):
 
     assert body["company"] == {"id": str(shop["entity"].id), "name": "Olive & Vine"}
     assert body["allowance"]["percent_left"] == 100 and body["allowance"]["blocked"] is False
-    assert body["default_grant"] == {"tokens": 20000, "reads": None, "days": None}
-    assert body["cycle_tokens"] is None  # the fixture's policy gives no period grants
+    assert (body["cycle_hkd"], body["hkd_per_usd"]) == ("20.00", "7.8455")
     newest, oldest = body["grants"]
     assert (newest["source"], newest["tokens_total"], newest["open"], newest["note"]) == ("manual", 50000, True, "pilot")
     assert (oldest["source"], oldest["tokens_used"], oldest["open"]) == ("default", 20500, False)
     [last] = body["reads"]
     assert (last["module"], last["status"], last["tokens"], last["model"]) == ("petty_cash", "ok", 20500,
                                                                                 "gemini-3.8-flash")
+    assert last["cost_hkd"] is None  # the fixture's read has no cost
+
+
+def test_hkd_grants_show_what_was_charged_to_them(shop, policy):
+    credit = AiGrant.objects.create(entity_id=shop["entity"].id, hkd_total=Decimal("5"), source="credit")
+    AiRead.objects.create(entity_id=shop["entity"].id, grant_id=credit.id, module="petty_cash", status="ok",
+                          cost_hkd=Decimal("0.050015"))
+
+    boss = superuser()
+    body = call("get", detail(shop["entity"].id), boss).json()
+
+    [shown] = body["grants"]
+    assert (shown["source"], shown["hkd_total"], shown["hkd_used"], shown["open"]) == ("credit", "5.00", "0.050015",
+                                                                                       True)
+    assert body["allowance"]["hkd_left"] == "4.949985"
+    assert body["reads"][0]["cost_hkd"] == "0.050015"
+    row = next(r for r in call("get", LIST, boss).json()["companies"] if r["name"] == "Olive & Vine")
+    assert (row["hkd_used"], row["hkd_given"], row["percent_left"]) == ("0.050015", "5.00", 99)
 
 
 def reads_after(entity_id, before):
@@ -211,6 +230,20 @@ def test_a_superuser_gives_a_grant_and_the_company_can_read_again(shop, policy):
     assert timedelta(days=89) < given.expires_at - datetime.now(UTC) <= timedelta(days=90)
 
 
+def test_a_superuser_gives_hkd_credits_that_never_end(shop, policy):
+    """The user, 2026-12-02: support gives a company credits in HKD, used after its trial's or
+    period's HKD 20."""
+    resp = call("post", grants(shop["other"].id), superuser(), body={"hkd": "1,000.5", "note": "pilot"})
+
+    assert resp.status_code == 201, resp.content
+    assert resp.json()["message"] == "Credits given to Other Co."
+    given = AiGrant.objects.get(entity_id=shop["other"].id)
+    assert (given.source, given.hkd_total, given.tokens_total, given.expires_at, given.note) == (
+        "credit", Decimal("1000.50"), None, None, "pilot")
+    [shown] = resp.json()["grants"]
+    assert (shown["hkd_total"], shown["hkd_used"]) == ("1000.50", "0")
+
+
 def test_a_grant_of_reads_only_with_no_end_date(shop, policy):
     resp = call("post", grants(shop["other"].id), superuser(), body={"reads": 10})
     assert resp.status_code == 201
@@ -227,6 +260,14 @@ def test_a_grant_of_reads_only_with_no_end_date(shop, policy):
     ({"tokens": 5, "days": -1},
      {"days": "Enter the days as a whole number from 1 to 3,650, or leave it empty for no end date."}),
     ({"tokens": 5, "note": "x" * 256}, {"note": "Shorten the note to 255 characters or fewer."}),
+    ({"hkd": "0"}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": "1.005"}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": "100000.01"}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": "twenty"}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": "NaN"}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": True}, {"hkd": "Enter the credits in HKD from 0.01 to 100,000.00, to the cent."}),
+    ({"hkd": 20, "tokens": 5}, {"hkd": "Give credits in HKD, or tokens and reads - not both in one grant."}),
+    ({"hkd": 20, "days": 30}, {"days": "Credits don't end. Leave the days empty."}),
 ])
 def test_a_grant_the_form_should_have_caught_is_refused_per_field(shop, policy, body, fields):
     resp = call("post", grants(shop["entity"].id), superuser(), body=body)
