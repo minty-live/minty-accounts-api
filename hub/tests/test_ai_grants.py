@@ -29,7 +29,7 @@ def grants(entity_id):
 @pytest.fixture
 def policy(db):
     return AiPolicy.objects.create(id=1, primary_model="gemini-3.8-flash", backup_model=None,
-                                   cycle_hkd=Decimal("20"), limit_rules=[],
+                                   cycle_hkd=Decimal("20"),
                                    model_prices={"gemini-3.8-flash": {"input": 0.75, "output": 3.75,
                                                                       "cached_input": 0.075}})
 

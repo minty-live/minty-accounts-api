@@ -12,7 +12,7 @@ then one each billing period (the user, 2026-12-02; minty-shared v0.31, minty-db
 The allowance itself is minty-db's ``ai_policy``/``ai_grant``/``ai_read`` through
 ``minty_shared.django.ai_allowance`` - the same code the two readers (minty-petty-cash-api,
 minty-payment-request-api) reserve and charge with, so this page and the read button never disagree.
-The models, the HKD per trial and period, the rate and the extra caps stay on minty-petty-cash-api's
+The models, the HKD per trial and period, the rate and the speed limit stay on minty-petty-cash-api's
 ``manage.py ai_policy`` (owner: grants only here). Superusers only; anyone else is refused (403).
 """
 
@@ -244,7 +244,7 @@ def _reads(entity_id, before: AiRead | None = None) -> tuple[list[dict], bool]:
 
 
 def ai_company(request: HttpRequest, entity_id: str) -> HttpResponse:
-    """``GET /api/me/ai/companies/<id>``: one company's allowance (its grants and the extra caps),
+    """``GET /api/me/ai/companies/<id>``: one company's allowance (its grants),
     every grant it was given (newest first, with what was charged to it), its last 20 reads and
     ``reads_more`` when older ones are left."""
     early, _user = _superuser(request, ("GET",))
