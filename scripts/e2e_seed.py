@@ -315,10 +315,12 @@ def seed(password: str) -> dict[str, str]:
         terms_user = _user(E2E_TERMS_EMAIL, "Tess", "Tester", hash_code(password))
         # The fingerprint comes from the manifest (hub/registry.py): False means the live version
         # has no manifest entry, so no consent could be recorded.
-        version = registry.current_version(registry.TERMS)
-        if not record_consent(HttpRequest(), terms_user.id, version, source=SOURCE_GATE):
-            raise SeedError(f"the live Terms version {version!r} is not in the manifest; "
-                            f"cannot accept for {E2E_TERMS_EMAIL}")
+        # Every live document a new account owes - the Terms and the Privacy Policy (the T&C rework).
+        for kind in (registry.TERMS, registry.PRIVACY):
+            version = registry.current_version(kind)
+            if not record_consent(HttpRequest(), terms_user.id, version, source=SOURCE_GATE, kind=kind):
+                raise SeedError(f"the live {kind} version {version!r} is not in the manifest; "
+                                f"cannot accept for {E2E_TERMS_EMAIL}")
         _admin(terms_user, entity)
         # Both modules on: the Petty Cash app AND the payment-request app.
         _modules(entity, user, (petty, bill), enabled=True)

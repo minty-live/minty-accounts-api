@@ -19,11 +19,12 @@ import logging
 
 from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed
-from minty_db.models import Invitation, TermsConsent, User
+from minty_db.models import Invitation, User
 
 from core.flask_json import flask_json
 from hub import registry
 from hub.notices import read_notices
+from hub.terms import documents_owed
 
 logger = logging.getLogger("minty-accounts-api")
 
@@ -92,9 +93,8 @@ def invite_terms_status(request: HttpRequest) -> HttpResponse:
         try:
             invitation = Invitation.objects.filter(token=token, status="pending").first()
             user = _user_by_email(invitation.email) if invitation is not None else None
-            if user is not None:
-                version = registry.current_version(registry.TERMS)
-                required = not TermsConsent.objects.filter(user_id=user.id, terms_version=version).exists()
+            if user is not None:  # every live document, as the acceptance page asks (the T&C rework)
+                required = bool(documents_owed(user.id))
         except Exception:  # a database blip keeps the tick box, never waves someone through
             logger.exception("invite-terms-status lookup failed; treating Terms as required")
     return _open_cors(request, flask_json({"terms_required": required,

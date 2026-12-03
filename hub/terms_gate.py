@@ -61,7 +61,7 @@ class TermsGateMiddleware:
         match = request.resolver_match
         if not user_id or match is None or match.url_name in ALLOWED:
             return None
-        live = registry.current_version(registry.TERMS)
+        live = "|".join(registry.live_versions())  # every asked document (the T&C rework, slice 3)
         if request.session.get(TERMS_OK_KEY) == live:
             return None
         if not owes_terms(user_id):

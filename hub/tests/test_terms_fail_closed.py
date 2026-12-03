@@ -19,7 +19,7 @@ from minty_shared import tokens
 
 from hub import registry, terms, transport
 from hub.tests.test_handoffs import login, ref, shop  # noqa: F401, F811 - shop is the fixture
-from hub.tests.test_public_and_transport import make_user, token
+from hub.tests.test_public_and_transport import agree_to_live_terms, make_user, token
 from hub.tests.test_session_idle import signed_in_store, touch
 
 REFUSED = {"error": "Accept Minty's terms to continue.", "code": "terms_acceptance_required"}
@@ -37,10 +37,7 @@ def owing():
 
 
 def agree(user) -> None:
-    version = registry.current_version(registry.TERMS)
-    TermsConsent.objects.get_or_create(user_id=user.id, terms_version=version,
-                                       defaults={"document_hash": registry.get_current(registry.TERMS).sha256,
-                                                 "source": "hub"})
+    agree_to_live_terms(user)
 
 
 def bearer(user, path: str, method: str = "get", **extra):
@@ -55,7 +52,7 @@ def test_a_broken_check_counts_as_owed(shop, monkeypatch):  # noqa: F811
     def broken(user_id):
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(terms, "terms_owed", broken)
+    monkeypatch.setattr(terms, "documents_owed", broken)
     client = login(Client(), shop["owner"], agreed=False)
     assert client.get(f"/entity/{ref(shop['entity'])}/modules")["Location"] == "/entity"
     refused = client.get("/handoff/minty-web", HTTP_ACCEPT="application/json")
@@ -100,9 +97,10 @@ def test_the_terms_routes_stay_open_to_someone_who_owes_them(db):
     me = owing()
     status = bearer(me, "/api/me/terms")
     assert status.status_code == 200 and status.json()["owed"] is True
-    document = registry.get_current(registry.TERMS)
+    sent = {kind: {"version": registry.current_version(kind), "sha256": registry.get_current(kind).sha256}
+            for kind in (registry.TERMS, registry.PRIVACY)}
     accepted = bearer(me, "/api/me/terms/accept", "post", content_type="application/json",
-                      data={"accepted": True, "terms_version": document.version, "document_hash": document.sha256})
+                      data={"accepted": True, "documents": sent})
     assert accepted.status_code == 200
     assert bearer(me, "/api/me/profile").status_code == 200  # straight after accepting
 
@@ -120,7 +118,7 @@ def test_a_broken_check_refuses_the_hub_route(db, monkeypatch):
     def broken(user_id):
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(terms, "terms_owed", broken)
+    monkeypatch.setattr(terms, "documents_owed", broken)
     resp = bearer(me, "/api/me/profile")
     assert (resp.status_code, resp.json()) == (403, REFUSED)
 
@@ -170,7 +168,7 @@ def test_a_broken_check_tells_the_touch_they_are_owed(db, monkeypatch):
     def broken(user_id):
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(terms, "terms_owed", broken)
+    monkeypatch.setattr(terms, "documents_owed", broken)
     assert touch(sid).json() == {"alive": True, "terms_owed": True}
 
 

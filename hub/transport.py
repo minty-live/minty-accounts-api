@@ -169,7 +169,7 @@ def terms_refused(request: HttpRequest, user_id: str) -> bool:
     match = request.resolver_match
     if match is not None and match.url_name in TERMS_OPEN:
         return False
-    key = (str(user_id), registry.current_version(registry.TERMS))
+    key = (str(user_id), registry.live_versions())
     now = time.monotonic()
     with _cleared_lock:
         if _cleared.get(key, 0.0) > now:

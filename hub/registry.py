@@ -63,7 +63,13 @@ logger = logging.getLogger("minty-accounts-api")
 
 TERMS = "terms"
 PRIVACY = "privacy"
-DOCUMENT_KINDS = (TERMS, PRIVACY)
+#: The Beta Transition Terms (the T&C rework, 2026-12-03): owed only by a beta account - one the
+#: cutover load brought from the live backup (``user.beta_account``). Spelled as minty-web's kind and
+#: the Legal centre's address (``/legal/beta-transition``); the consent row says ``beta_transition``.
+BETA_TRANSITION = "beta-transition"
+DOCUMENT_KINDS = (TERMS, PRIVACY, BETA_TRANSITION)
+#: ``terms_consent.document`` for each kind (minty-db v0.23's check: terms / privacy / beta_transition).
+DB_DOCUMENT = {TERMS: "terms", PRIVACY: "privacy", BETA_TRANSITION: "beta_transition"}
 
 # The single setting that drives who gets asked to agree. Changing it moves
 # every user from AGREED_CURRENT to OUT_OF_DATE at once — that is the whole
@@ -81,6 +87,24 @@ DOCUMENT_KINDS = (TERMS, PRIVACY)
 # to beta-1 is asked again (accepted: the data is reloaded from live at cutover).
 CURRENT_TERMS_VERSION = os.environ.get("CURRENT_TERMS_VERSION", "2026-11-28")
 CURRENT_PRIVACY_VERSION = os.environ.get("CURRENT_PRIVACY_VERSION", "2026-11-28")
+CURRENT_BETA_TRANSITION_VERSION = os.environ.get("CURRENT_BETA_TRANSITION_VERSION", "2026-11-28")
+
+
+def _optional_setting(name: str) -> str | None:
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
+#: The Beta Transition Terms' effective date and the date a beta account must accept by, as shown
+#: (e.g. "31 January 2027"). Settings, never written into the text (the plan's g.5, decided
+#: 2026-12-03): blank means none, and the acceptance page hides its deadline line.
+BETA_TRANSITION_EFFECTIVE_DATE = _optional_setting("BETA_TRANSITION_EFFECTIVE_DATE")
+BETA_TRANSITION_DEADLINE = _optional_setting("BETA_TRANSITION_DEADLINE")
+
+#: The marketing sentence's version and what it covers, stored on every ``marketing_consent`` row
+#: (decided 2026-12-03): the 28 Nov 2026 wording, marketing emails.
+MARKETING_WORDING_VERSION = "2026-11-28"
+MARKETING_SCOPE = "email"
 
 # Whether an unpinned (draft) document shows its "this wording is not final"
 # banner on the acceptance panel: in development only. APP_ENV=development is
@@ -193,6 +217,15 @@ MANIFEST: dict[tuple[str, str], ManifestEntry] = {
         effective_date="28 November 2026",
         is_pinned=True,
     ),
+    # minty-web's lib/legal/documents/beta-transition/2026-11-28.md, pinned 2026-12-02. No date in
+    # the text: the effective date is BETA_TRANSITION_EFFECTIVE_DATE.
+    (BETA_TRANSITION, "2026-11-28"): ManifestEntry(
+        kind=BETA_TRANSITION,
+        version="2026-11-28",
+        sha256="29c84922fc9a87d1c2b0427d550e27c02483ec25399b8a486984fa2705e648fe",
+        effective_date=None,
+        is_pinned=True,
+    ),
 }
 
 
@@ -201,7 +234,18 @@ def get_version(kind: str, version: str) -> ManifestEntry | None:
 
 
 def current_version(kind: str) -> str:
-    return CURRENT_TERMS_VERSION if kind == TERMS else CURRENT_PRIVACY_VERSION
+    if kind == TERMS:
+        return CURRENT_TERMS_VERSION
+    if kind == PRIVACY:
+        return CURRENT_PRIVACY_VERSION
+    if kind == BETA_TRANSITION:
+        return CURRENT_BETA_TRANSITION_VERSION
+    raise ValueError(f"no such legal document: {kind!r}")
+
+
+def live_versions() -> tuple[str, ...]:
+    """Every asked-for version, in DOCUMENT_KINDS order: what a remembered "nothing owed" is keyed on."""
+    return tuple(current_version(kind) for kind in DOCUMENT_KINDS)
 
 
 def get_current(kind: str) -> ManifestEntry | None:
@@ -222,13 +266,18 @@ def previous_version(kind: str, version: str) -> str | None:
 
 
 def manifest_problems() -> list[str]:
-    """What would make the Terms unagreeable - a ``terms`` version with no fingerprint, or a live
-    version with no entry - without logging anything. The Terms gate refuses to start on any of
-    them (``hub/terms_gate.py``, the T&C rework 2026-12-02)."""
+    """What would make a document unagreeable - a ``terms`` version with no fingerprint, or a live
+    version of any kind with no entry or no fingerprint - without logging anything. The Terms gate
+    refuses to start on any of them (``hub/terms_gate.py``, the T&C rework 2026-12-02; every asked
+    document since slice 3, 2026-12-03)."""
     problems = [f"{kind}/{version}: no fingerprint — a consent for it could not be recorded"
                 for (kind, version), entry in MANIFEST.items() if kind == TERMS and not entry.sha256]
-    problems += [f"{kind}: CURRENT version {current_version(kind)!r} is not in the manifest"
-                 for kind in DOCUMENT_KINDS if get_current(kind) is None]
+    for kind in DOCUMENT_KINDS:
+        entry = get_current(kind)
+        if entry is None:
+            problems.append(f"{kind}: CURRENT version {current_version(kind)!r} is not in the manifest")
+        elif not entry.sha256 and kind != TERMS:
+            problems.append(f"{kind}/{entry.version}: the CURRENT version has no fingerprint")
     return problems
 
 

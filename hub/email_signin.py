@@ -48,7 +48,7 @@ from hub import invitations, parked, registry
 from hub.public import _open_cors
 from hub.rules import EMAIL_ASCII_MESSAGE, is_ascii_email
 from hub.session import flash, safe_internal_path, sign_in
-from hub.terms import record_consent
+from hub.terms import MARKETING_SIGNUP, record_consent, record_marketing
 
 logger = logging.getLogger("minty-accounts-api")
 
@@ -281,28 +281,50 @@ def email_request_code(request: HttpRequest) -> HttpResponse:
     return _answer(request, {"status": "success", "message": "A code has been sent to your email."})
 
 
-def _terms_for_signup(data: dict) -> tuple[str | None, str | None]:
-    """``(version_to_record, refusal)``: only the LIVE version, ticked, is ever recorded."""
+UPDATED_WHILE_SIGNING_UP = ("Our Minty Terms and Conditions or Privacy Policy were updated while you were signing "
+                            "up. Please refresh the page and read the new version.")
+
+
+def _terms_for_signup(data: dict) -> tuple[list[tuple[str, str]], str | None]:
+    """``(documents_to_record, refusal)``: only LIVE versions, ticked, are ever recorded. The one
+    "Terms and Privacy" tick covers the Terms (``terms_version``) and, when the page sends it
+    (``privacy_version``, the T&C rework 2026-12-03), the Privacy Policy; a page from before that
+    sends the Terms alone and the Privacy Policy is asked for at the acceptance page."""
     accepted = data.get("terms_accepted") is True
     submitted = _text(data, "terms_version")
+    privacy = _text(data, "privacy_version")
     live = registry.current_version(registry.TERMS)
-    if accepted and submitted == live:
-        return live, None
-    if accepted and submitted and submitted != live:
-        logger.warning("Sign-up agreed to Terms %r but %r is live; not recording", submitted, live)
+    live_privacy = registry.current_version(registry.PRIVACY)
+    if accepted and submitted == live and privacy in ("", live_privacy):
+        documents = [(registry.TERMS, live)]
+        return (documents + [(registry.PRIVACY, live_privacy)]) if privacy else documents, None
+    if accepted and submitted:
+        logger.warning("Sign-up agreed to Terms %r / Privacy %r but %r / %r are live; not recording",
+                       submitted, privacy, live, live_privacy)
         if registry.REQUIRE_TERMS_AT_SIGNUP:
-            return None, ("Our Terms of Use were updated while you were signing up. "
-                          "Please refresh the page and read the new version.")
-        return None, None
+            return [], UPDATED_WHILE_SIGNING_UP
+        return [], None
     if registry.REQUIRE_TERMS_AT_SIGNUP:
-        return None, "You must accept the Terms of Use to create an account."
-    return None, None
+        return [], "You must accept the Minty Terms and Conditions to create an account."
+    return [], None
+
+
+def _marketing_for_signup(data: dict) -> bool | None:
+    """The sign-up's marketing box: True or False when the page sent it, else None (not asked)."""
+    value = data.get("marketing")
+    return value if isinstance(value, bool) else None
+
+
+def _record_documents(request: HttpRequest, user_id, documents: list[tuple[str, str]], source: str) -> bool:
+    return all(record_consent(request, user_id, version, source=source, kind=kind) for kind, version in documents)
 
 
 def _create_passwordless_user(request: HttpRequest, email: str, first_name: str, last_name: str,
-                              source: str | None, version: str | None, *, xero: bool = False) -> User | None:
-    """A new approved, passwordless account (its Terms agreement in the same transaction).
-    ``xero``: the address came from a Xero login, so it is the account's ``xero_email`` too."""
+                              source: str | None, documents: list[tuple[str, str]], *, xero: bool = False,
+                              marketing: bool | None = None) -> User | None:
+    """A new approved, passwordless account, with its agreements (the Terms, the Privacy Policy)
+    and its first marketing choice in the same transaction - all or nothing. ``xero``: the address
+    came from a Xero login, so it is the account's ``xero_email`` too."""
     try:
         with transaction.atomic():
             existing = resolve_user_by_email(email) or User.objects.filter(username=email).first()
@@ -312,8 +334,10 @@ def _create_passwordless_user(request: HttpRequest, email: str, first_name: str,
                                        last_name=last_name, password=hash_code(secrets.token_urlsafe(32)),
                                        system_role="normal", approved=True,
                                        **({"xero_email": email} if xero else {}))
-            if source and not record_consent(request, user.id, version, source=source):
+            if source and not _record_documents(request, user.id, documents, source):
                 raise RuntimeError("the Terms agreement could not be recorded")
+            if source and marketing is not None:
+                record_marketing(request, user.id, marketing, MARKETING_SIGNUP)
     except Exception as exc:  # noqa: BLE001 - answered as a refusal, logged
         logger.error("Failed to create a passwordless user: %s", exc)
         return None
@@ -336,10 +360,10 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
             return _error(request, problem, 400)
         if not user.approved and not invite:
             return _error(request, "Your account isn't approved just yet — hang tight!", 403)
-        version, _ = _terms_for_signup(data)
-        if version:
+        documents, _ = _terms_for_signup(data)
+        if documents:
             try:
-                record_consent(request, user.id, version, source=SOURCE_SIGNUP_INVITE if invite else SOURCE_SIGNUP_OTP)
+                _record_documents(request, user.id, documents, SOURCE_SIGNUP_INVITE if invite else SOURCE_SIGNUP_OTP)
             except Exception as exc:  # noqa: BLE001 - never block a valid sign-in
                 logger.warning("Could not record login-time Terms consent for %s: %s", user.id, exc)
         url = mint_handoff_url(request, user.id, invite=invite, next_path=next_path)
@@ -347,22 +371,24 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
     if invite:
         if not (first_name and last_name):
             return _error(request, "Please contact your inviter.", 400)
-        version, refusal = _terms_for_signup(data)
+        documents, refusal = _terms_for_signup(data)
         if refusal:
             return _error(request, refusal, 400)
         new = _create_passwordless_user(request, email, first_name, last_name,
-                                        SOURCE_SIGNUP_INVITE if version else None, version)
+                                        SOURCE_SIGNUP_INVITE if documents else None, documents,
+                                        marketing=_marketing_for_signup(data))
         if new is None:
             return _error(request, "Could not create your account. Please contact your inviter.", 400)
         url = mint_handoff_url(request, new.id, invite=invite)
         return _answer(request, {"status": "success", "action": "login", "redirect_url": url})
     if not (first_name and last_name):
         return _error(request, "No account found for this email — please sign up.", 404)
-    version, refusal = _terms_for_signup(data)
+    documents, refusal = _terms_for_signup(data)
     if refusal:
         return _error(request, refusal, 400)
     new = _create_passwordless_user(request, email, first_name, last_name,
-                                    SOURCE_SIGNUP_OTP if version else None, version)
+                                    SOURCE_SIGNUP_OTP if documents else None, documents,
+                                    marketing=_marketing_for_signup(data))
     if new is None:
         return _error(request, "Could not create your account. Please try again.", 400)
     url = mint_handoff_url(request, new.id, next_path=next_path)
@@ -372,10 +398,12 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
 # ---- a Xero login nobody holds: asked first, then signed up (2026-11-26) -------------------------
 
 
-def park_xero_signup(email: str, first_name: str, last_name: str, next_path: str) -> str:
-    """What the Xero callback knows of a login nobody holds, held for its sign-up; the signed key."""
-    return parked.park({"email": email, "first_name": first_name, "last_name": last_name, "next": next_path},
-                       salt=XERO_SIGNUP_SALT, max_age=XERO_SIGNUP_MAX_AGE)
+def park_xero_signup(email: str, first_name: str, last_name: str, next_path: str, invite: str = "") -> str:
+    """What the Xero callback knows of a login nobody holds, held for its sign-up; the signed key.
+    ``invite``: the invitation it came with (checked against the address already) - the account and
+    the membership come only after the sign-up's tick (the T&C rework, 2026-12-03)."""
+    return parked.park({"email": email, "first_name": first_name, "last_name": last_name, "next": next_path,
+                        "invite": invite}, salt=XERO_SIGNUP_SALT, max_age=XERO_SIGNUP_MAX_AGE)
 
 
 def _xero_signup(key: str, *, use: bool) -> dict | None:
@@ -394,7 +422,8 @@ def xero_signup_details(request: HttpRequest) -> HttpResponse:
     if held is None:
         return _error(request, XERO_SIGNUP_GONE, 410)
     return _answer(request, {"status": "success", "email": held["email"],
-                             "first_name": held.get("first_name") or "", "last_name": held.get("last_name") or ""})
+                             "first_name": held.get("first_name") or "", "last_name": held.get("last_name") or "",
+                             "invited": bool(held.get("invite"))})
 
 
 def xero_signup(request: HttpRequest) -> HttpResponse:
@@ -411,17 +440,19 @@ def xero_signup(request: HttpRequest) -> HttpResponse:
         return _error(request, FIRST_NAME_EMPTY, 400)
     if not last_name:
         return _error(request, LAST_NAME_EMPTY, 400)
-    version, refusal = _terms_for_signup(data)
+    documents, refusal = _terms_for_signup(data)
     if refusal:
         return _error(request, refusal, 400)
     held = _xero_signup(key, use=True)  # the single use: a second tab finds nothing
     if held is None:
         return _error(request, XERO_SIGNUP_GONE, 410)
     new = _create_passwordless_user(request, held["email"], first_name, last_name,
-                                    SOURCE_SIGNUP_XERO if version else None, version, xero=True)
+                                    SOURCE_SIGNUP_XERO if documents else None, documents, xero=True,
+                                    marketing=_marketing_for_signup(data))
     if new is None:
         return _error(request, "Could not create your account. Please try again.", 400)
-    url = mint_handoff_url(request, new.id, next_path=safe_internal_path(held.get("next")) or "")
+    url = mint_handoff_url(request, new.id, invite=held.get("invite") or "",
+                           next_path=safe_internal_path(held.get("next")) or "")
     return _answer(request, {"status": "success", "action": "login", "redirect_url": url})
 
 

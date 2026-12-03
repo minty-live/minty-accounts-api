@@ -32,13 +32,16 @@ def make_user(email="owner@test.com", *, approved=True, xero_email=None, agreed=
 
 
 def agree_to_live_terms(user: User) -> None:
-    from minty_db.models import TermsConsent
 
     from hub import registry
 
-    TermsConsent.objects.get_or_create(user_id=user.id, terms_version=registry.current_version(registry.TERMS),
-                                       defaults={"document_hash": registry.get_current(registry.TERMS).sha256,
-                                                 "source": "hub"})
+    beta = User.objects.filter(id=user.id).values_list("beta_account", flat=True).first()
+    kinds = [registry.TERMS, registry.PRIVACY] + ([registry.BETA_TRANSITION] if beta else [])
+    for kind in kinds:  # every live document (the T&C rework, slice 3)
+        TermsConsent.objects.get_or_create(user_id=user.id, document=registry.DB_DOCUMENT[kind],
+                                           terms_version=registry.current_version(kind),
+                                           defaults={"document_hash": registry.get_current(kind).sha256,
+                                                     "source": "hub"})
 
 
 def token(user_id, **claims) -> str:
@@ -100,16 +103,14 @@ def _status(body):
 
 def test_an_invitee_who_agreed_to_this_version_is_not_asked_again(invited):
     person = make_user("new@test.com", agreed=False)
-    TermsConsent.objects.create(user_id=person.id, terms_version=registry.current_version(registry.TERMS),
-                                document_hash="h", source="hub")
+    agree_to_live_terms(person)  # every live document (the T&C rework, slice 3)
     assert _status({"invite": "secret-token"}) == {"terms_required": False,
                                                    "terms_version": registry.current_version(registry.TERMS)}
 
 
 def test_an_xero_email_counts_as_the_same_person(invited):
     person = make_user("someone@else.com", xero_email="NEW@test.com", agreed=False)
-    TermsConsent.objects.create(user_id=person.id, terms_version=registry.current_version(registry.TERMS),
-                                document_hash="h", source="hub")
+    agree_to_live_terms(person)  # every live document (the T&C rework, slice 3)
     assert _status({"invite": "secret-token"})["terms_required"] is False
 
 

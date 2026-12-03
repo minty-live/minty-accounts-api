@@ -28,12 +28,12 @@ def login(client: Client, user: User, sid: str | None = None, agreed: bool = Tru
     sign-in its own sid (the session key is derived from it)."""
     from minty_db.models import TermsConsent
 
-    from hub import registry
 
     sid = sid or f"sid-{uuid.uuid4().hex}"
     if agreed:
-        TermsConsent.objects.get_or_create(user_id=user.id, terms_version=registry.current_version(registry.TERMS),
-                                           defaults={"document_hash": "h", "source": "hub"})
+        from hub.tests.test_public_and_transport import agree_to_live_terms
+
+        agree_to_live_terms(user)
     else:
         TermsConsent.objects.filter(user_id=user.id).delete()
     store = SessionStore()

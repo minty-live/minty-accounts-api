@@ -65,9 +65,10 @@ def test_seeds_the_people_and_companies(capsys):
 
     # Terms: never on the panel account, the live version on the journeys' account
     assert not TermsConsent.objects.filter(user_id=user.id).exists()
-    consent = TermsConsent.objects.get(user_id=terms_user.id)
-    assert consent.terms_version == registry.current_version(registry.TERMS)
-    assert consent.source == "gate"
+    # every live document a new account owes: the Terms and the Privacy Policy (the T&C rework)
+    held = sorted(TermsConsent.objects.filter(user_id=terms_user.id).values_list("document", "terms_version", "source"))
+    assert held == [("privacy", registry.current_version(registry.PRIVACY), "gate"),
+                    ("terms", registry.current_version(registry.TERMS), "gate")]
 
     shop = ids["E2E_MINTY_ENTITY"]
     assert {(str(m.user_id), m.role) for m in UserEntity.objects.filter(entity_id=shop)} == {

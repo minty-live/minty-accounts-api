@@ -121,15 +121,22 @@ bounces to the sign-in page (`hub_login_url`) with the token, the invited addres
 a used or expired link says so there, and someone else signed in is signed out first. The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
-approves the person and marks the invitation accepted. `POST /legal/invite-terms-status`
+approves the person and marks the invitation accepted. **A Xero invitation makes no account at the
+callback (the T&C rework, 2026-12-03):** the login is parked with its invitation like any new Xero
+login, the sign-up asks for the Terms and Privacy tick (`signup-details` says `invited: true`), and
+the account, both agreements and the membership come only after it. `POST /legal/invite-terms-status`
 (`hub/public.py`; the token in the JSON body, never the URL) tells the sign-up screen whether
-that person still owes Terms consent, failing safe to "required". The sign-in page clears the
+that person still owes any live document, failing safe to "required". The sign-in page clears the
 invite from its address bar and hands it to `/login/confirm` in sessionStorage (minty-web).
 
 ### Sign-up
 `GET/POST /register` makes nothing - it forwards to the hub's `/signup`
 (`hub_login_url(mode="signup")`, so the mode is the PATH, never a query parameter), and sign-up
-runs through the code path above.
+runs through the code path above. The sign-up's one "Terms and Privacy" tick records the
+Terms (`terms_version`) and, when the page sends `privacy_version`, the Privacy Policy (sources
+`signup_otp` / `signup_invite` / `signup_xero`), with the account in one transaction, and its
+`marketing` box as the first marketing choice (source `signup`); a page from before the T&C rework
+sends the Terms alone and the Privacy Policy is asked for at the acceptance page.
 
 ### Email input: English only
 Every typed email address is printable ASCII (0x21-0x7E) and nothing else (2026-10-01).
@@ -354,8 +361,29 @@ acceptance, and the page they were trying to reach is not remembered.
   <bool>}` (section 3.3), and minty-shared-py v0.30's `session_alive` raises `TermsOwedError` -
   each API answers 403 with the same body - unless `terms_owed` is explicitly `false`. Only "alive
   and nothing owed" is remembered there too.
+- **Every legal document (the T&C rework, slice 3, 2026-12-03).** What is owed is a list
+  (`hub.terms.documents_owed`): the live Terms and the live Privacy Policy, plus the Beta Transition
+  Terms for a beta account (`user.beta_account`, set only by the cutover load). A document is agreed
+  when a `terms_consent` row names it (`document`: `terms` / `privacy` / `beta_transition`) at its
+  live version; whoever holds only a Terms row (everyone before slice 3) is asked for the Privacy
+  Policy. `GET /api/me/terms` answers `{owed, documents: [{kind, version, effective_date, sha256,
+  show_draft_notice}], is_beta, deadline, effective_date, marketing, document, is_update,
+  previous_version}` (`document` = the Terms entry, for a page from before slice 3). `POST
+  /api/me/terms/accept` with `{accepted: true, documents: {kind: {version, sha256}}, marketing?}`
+  records every owed document and the marketing choice in one transaction, or nothing: an owed
+  document missing or at another version is 409 `version_changed`, a fingerprint that differs is
+  409 `document_mismatch`. The rows' `source` is `beta_transition` (a beta account) or
+  `terms_update`. The old `{accepted, terms_version, document_hash}` body still records the Terms
+  alone. The gate's session answer and the bearer routes' one-minute memory key on every live
+  version (`registry.live_versions()`).
+- **Marketing** (`marketing_consent`): the person's setting is their latest row, none = Off. The
+  first choice (sign-up or the acceptance page) is saved either way, so a "no" is on record; after
+  that a row is written only when it changes (`hub.terms.record_marketing`; wording version
+  `2026-11-28`, scope `email`).
 - The versions are `hub/registry.py`'s (`CURRENT_TERMS_VERSION`, `CURRENT_PRIVACY_VERSION`,
-  `REQUIRE_TERMS_AT_SIGNUP`); minty-web holds the text. Both versions are **`2026-11-28`** since
+  `CURRENT_BETA_TRANSITION_VERSION`, `REQUIRE_TERMS_AT_SIGNUP`), and the Beta Transition Terms'
+  `BETA_TRANSITION_EFFECTIVE_DATE` and `BETA_TRANSITION_DEADLINE` (shown as written; blank = none,
+  and the page hides its deadline line); minty-web holds the text. Both versions are **`2026-11-28`** since
   2026-12-01 (the owner's General T&C and Privacy Policy of 28 Nov 2026, Daily Minty Limited,
   pinned with minty-web's fingerprints); whoever agreed to `beta-1` is asked again, as an update.
   Setting both back to `beta-1` on the host is the rollback.

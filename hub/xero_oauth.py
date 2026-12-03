@@ -44,7 +44,7 @@ from minty_shared import logctx
 from core.flask_json import flask_json
 from hub.addresses import company_path
 from hub.company import _sync_connection, held_elsewhere_sentence
-from hub.email_signin import hash_code, park_xero_signup, resolve_user_by_email
+from hub.email_signin import park_xero_signup, resolve_user_by_email
 from hub.front_door import signed_in_or_door
 from hub.invitations import accept_invitation
 from hub.links import handoff_origin, hub_login_url
@@ -266,27 +266,6 @@ def xero_reconnect(request: HttpRequest) -> HttpResponse:
 # ---- the callback's helpers ---------------------------------------------------------------------
 
 
-def _create_user_from_xero(claims: dict, xero_email: str) -> User | None:
-    """A passwordless, approved account for a Xero login nobody holds yet (any row already owning
-    the address is reused). Names from the id_token, else "Xero" / "User"."""
-    try:
-        with transaction.atomic():
-            existing = resolve_user_by_email(xero_email) or User.objects.filter(username=xero_email).first()
-            if existing is not None:
-                return existing
-            user = User.objects.create(
-                id=uuid.uuid4(), email=xero_email, xero_email=xero_email, username=xero_email,
-                first_name=(claims.get("given_name") or "").strip() or "Xero",
-                last_name=(claims.get("family_name") or "").strip() or "User",
-                password=hash_code(secrets.token_urlsafe(32)), system_role="normal", approved=True,
-                is_active=True)
-    except Exception as exc:  # noqa: BLE001 - answered with a sentence, logged
-        logger.error("Failed to create Xero-invite User for %s: %s", xero_email, exc)
-        return None
-    logger.info("Created Xero-invite User %s for %s", user.id, xero_email)
-    return user
-
-
 def _connect_initiator_mismatch(state_initiator_id: str, xero_email) -> str | None:
     """The address(es) expected when the Xero login is not one of the clicker's own (``email``,
     ``xero_email``, ``username``), else None. No initiator in the state, or none of their addresses
@@ -499,11 +478,8 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
             flash(request, "This invite went to a different account — mind signing in with the Xero account it "
                            "was sent to?", "danger")
             return _to_sign_in()
-        user = _create_user_from_xero(grant.id_claims, xero_email)
-        if user is None:
-            flash(request, "Something went wrong on my end while setting up your account. Could you let your "
-                           "inviter know?", "danger")
-            return _to_sign_in()
+        # No account yet (the T&C rework, 2026-12-03): the sign-up below asks for the Terms and
+        # Privacy tick first, and the account and the membership come only after it.
 
     # A Xero login nobody holds makes nothing here (2026-11-26): the sign-in page asks first, and
     # Continue opens the sign-up (names, Terms) that makes the account. The grant is handed back.
@@ -516,7 +492,8 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
         claims = grant.id_claims or {}
         key = park_xero_signup(xero_email, (claims.get("given_name") or "").strip(),
                                (claims.get("family_name") or "").strip(),
-                               safe_internal_path(request.session.pop("next_after_login", None)) or "")
+                               safe_internal_path(request.session.pop("next_after_login", None)) or "",
+                               invite=invite_token or "")
         drain_flashes(request)
         logger.info("Xero login: no Minty account for this login; asking about sign-up")
         return HttpResponseRedirect(hub_login_url(request, carry_flashes=False, xero_signup=key))

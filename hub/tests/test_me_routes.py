@@ -171,10 +171,12 @@ LIVE = registry.current_version(registry.TERMS)
 
 def test_a_first_time_reader_is_told_which_version_is_owed(db):
     entry = registry.get_current(registry.TERMS)
-    assert call("get", "/api/me/terms", make_user(agreed=False)).json() == {
-        "owed": True, "document": {"version": LIVE, "effective_date": entry.effective_date, "sha256": entry.sha256,
-                                   "show_draft_notice": entry.show_draft_notice},
-        "is_update": False, "previous_version": None}
+    body = call("get", "/api/me/terms", make_user(agreed=False)).json()
+    terms_body = {"kind": "terms", "version": LIVE, "effective_date": entry.effective_date, "sha256": entry.sha256,
+                  "show_draft_notice": entry.show_draft_notice}
+    assert (body["owed"], body["document"], body["documents"][0]) == (True, terms_body, terms_body)
+    assert (body["is_update"], body["previous_version"], body["is_beta"], body["marketing"]) == (
+        False, None, False, None)
 
 
 def test_nothing_is_owed_once_agreed_and_an_older_agreement_reads_as_an_update(db):
@@ -183,6 +185,8 @@ def test_nothing_is_owed_once_agreed_and_an_older_agreement_reads_as_an_update(d
     body = call("get", "/api/me/terms", me).json()
     assert (body["is_update"], body["previous_version"]) == (True, "alpha-0")
     TermsConsent.objects.create(user_id=me.id, terms_version=LIVE, document_hash="h", source="hub")
+    TermsConsent.objects.create(user_id=me.id, document="privacy", terms_version=registry.current_version(
+        registry.PRIVACY), document_hash="h", source="hub")
     assert call("get", "/api/me/terms", me).json() == {"owed": False}
 
 

@@ -160,9 +160,10 @@ def xero(monkeypatch):
 
 
 def agree(user) -> None:
-    """The live Terms agreed, so the Terms gate lets a Xero-signed-in browser through."""
-    TermsConsent.objects.get_or_create(user_id=user.id, terms_version=registry.current_version(registry.TERMS),
-                                       defaults={"document_hash": "h", "source": "hub"})
+    """Every live document agreed, so the Terms gate lets a Xero-signed-in browser through."""
+    from hub.tests.test_public_and_transport import agree_to_live_terms
+
+    agree_to_live_terms(user)
 
 
 @pytest.fixture
@@ -429,7 +430,8 @@ def test_a_xero_login_nobody_holds_makes_nothing_and_asks_first(db, xero):
     assert xero.deleted == [f"{connect.CONNECTIONS_URL}/conn-1"]  # and what it granted is handed back
     details = post_json(Client(), "/auth/xero/signup-details", {"key": key})
     assert (details.status_code, details.json()) == (200, {
-        "status": "success", "email": "new.person@test.com", "first_name": "Nia", "last_name": "New"})
+        "status": "success", "email": "new.person@test.com", "first_name": "Nia", "last_name": "New",
+        "invited": False})
     # Reading the details does not use the key up.
     assert post_json(Client(), "/auth/xero/signup-details", {"key": key}).status_code == 200
 
@@ -461,7 +463,7 @@ def test_xero_sign_up_makes_the_account_records_the_terms_and_signs_in(db, xero)
     ({"first_name": "Nia", "last_name": " ", "terms_accepted": True},
      "The last name is still empty. Add your last name to continue."),
     ({"first_name": "Nia", "last_name": "New", "terms_accepted": False},
-     "You must accept the Terms of Use to create an account."),
+     "You must accept the Minty Terms and Conditions to create an account."),
 ])
 def test_a_refused_xero_sign_up_makes_nobody_and_keeps_the_key(db, xero, monkeypatch, body, sentence):
     monkeypatch.setattr(registry, "REQUIRE_TERMS_AT_SIGNUP", True)
@@ -533,17 +535,28 @@ def invitation(entity, email, token="inv-1"):
                                      status="pending", expires_at=datetime.now(UTC) + timedelta(days=3))
 
 
-def test_an_invitee_with_no_account_is_made_one_and_joins_the_company(shop, xero):
+def test_an_invitee_with_no_account_is_asked_first_and_joins_only_after_the_tick(shop, xero):
+    """The T&C rework (2026-12-03): a Xero invitation makes no account at the callback. The sign-up
+    asks for the Terms and Privacy tick; the account, both agreements and the membership follow."""
     entity = shop["entity"]
     invitation(entity, "Invitee@Test.com")
     xero.email = "invitee@test.com"
     client = Client()
-    resp = callback(client, state_of(client.get("/xero_auth", {"invite": "inv-1"})))
+    key = xero_signup_key(client, xero, invite="inv-1")
+    assert not User.objects.filter(email="invitee@test.com").exists()  # nothing before the tick
+    details = post_json(Client(), "/auth/xero/signup-details", {"key": key})
+    assert details.json()["invited"] is True
+    made = post_json(Client(), "/auth/xero/signup", {
+        "key": key, "first_name": "Ivy", "last_name": "Invitee", "terms_accepted": True, "terms_version": LIVE,
+        "privacy_version": registry.current_version(registry.PRIVACY), "marketing": False})
+    assert made.status_code == 200, made.json()
     person = User.objects.get(email="invitee@test.com")
-    assert resp["Location"] == f"/entity/{str(entity.id)[:8]}/olive-and-vine/petty-cash"
+    assert sorted(TermsConsent.objects.filter(user_id=person.id).values_list("document", "source")) == [
+        ("privacy", "signup_xero"), ("terms", "signup_xero")]
+    landing = urlsplit(made.json()["redirect_url"])
+    resp = client.get(f"{landing.path}?{landing.query}")
     assert UserEntity.objects.filter(user_id=person.id, entity_id=entity.id, role="cashier").exists()
-    assert client.session["user_id"] == str(person.id)
-    assert flashes(client) == [("success", "Invitation accepted — welcome aboard!")]
+    assert client.session["user_id"] == str(person.id), resp["Location"]
 
 
 def test_an_invitation_for_another_address_makes_nobody(shop, xero):
