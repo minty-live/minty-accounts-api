@@ -50,7 +50,7 @@ def test_the_person_alone_when_opened_from_the_entity_list(db):
     assert resp.content.startswith(b'{"entity":null,"user":{')
     assert resp.json()["user"] == {"id": str(me.id), "first_name": "Olive", "last_name": "Owner",
                                    "name": "Olive Owner", "initials": "OO", "email": "owner@test.com",
-                                   "can_view_subscriptions": False}
+                                   "can_view_subscriptions": False, "marketing": False}
 
 
 def _pays_for(person, entity):

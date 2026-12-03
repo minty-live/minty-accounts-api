@@ -27,6 +27,7 @@ from minty_db.models import Entity, EntityModuleSubscription, User, UserEntity
 from hub.entities import _modules
 from hub.policy import has_entity_access, is_superuser, role_at_least
 from hub.rules import EMAIL_ASCII_MESSAGE, is_ascii_email, role_label
+from hub.terms import MARKETING_PROFILE, marketing_choice, record_marketing
 from hub.transport import guard, refuse, respond
 
 logger = logging.getLogger("minty-accounts-api")
@@ -89,7 +90,10 @@ def profile_payload(user: User, entity: dict | None = None) -> dict:
     return {
         "user": {"id": str(user.id), "first_name": _clean(user.first_name), "last_name": _clean(user.last_name),
                  "name": display_name(user), "initials": initials(user), "email": _clean(user.email),
-                 "can_view_subscriptions": can_view_subscriptions(user)},
+                 "can_view_subscriptions": can_view_subscriptions(user),
+                 # My Profile's Communication preferences (the T&C rework, 2026-12-03): the latest
+                 # marketing_consent row; no row is Off.
+                 "marketing": marketing_choice(user.id) is True},
         "entity": entity,
     }
 
@@ -147,10 +151,17 @@ def my_profile(request: HttpRequest) -> HttpResponse:
         except (ValueError, UnicodeDecodeError):
             body = None
         fields = {k: body[k] for k in PATCHABLE if k in body} if isinstance(body, dict) else {}
-        if not fields or not all(isinstance(v, str) for v in fields.values()):
+        # ``marketing``: the Marketing emails switch, saved at once (the T&C rework, 2026-12-03).
+        marketing = body.get("marketing", None) if isinstance(body, dict) else None
+        if marketing is not None and not isinstance(marketing, bool):
+            return refuse(request, SAVE_FAILED, 400)
+        if (not fields and marketing is None) or not all(isinstance(v, str) for v in fields.values()):
             return refuse(request, SAVE_FAILED, 400)
         try:
-            update_profile(user, **fields)
+            if marketing is not None and record_marketing(request, user.id, marketing, MARKETING_PROFILE):
+                logger.info("Marketing emails %s in My Profile user_id=%s", "on" if marketing else "off", user.id)
+            if fields:
+                update_profile(user, **fields)
         except ProfileError as exc:
             return refuse(request, str(exc), 422)
         except Exception:
