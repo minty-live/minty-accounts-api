@@ -73,8 +73,9 @@ def test_the_list_shows_each_company_s_allowance(shop, policy):
     assert (mine["percent_left"], mine["tokens_used"], mine["tokens_given"]) == (75, 5000, 20000)
     assert (mine["has_grant"], mine["reads"], mine["blocked"]) == (True, 1, False)
     assert mine["last_read_at"] is not None
-    # no module subscription yet: no HKD to count
+    # no module subscription and not in onboarding: nothing comes with its subscription
     assert (other["percent_left"], other["hkd_given"], other["has_grant"]) == (0, None, False)
+    assert (other["why"], mine["why"]) == ("no_subscription", None)
     assert resp.json()["total"] == 2
 
 
@@ -345,3 +346,13 @@ def test_only_a_superuser_ends_a_grant(shop, policy, who):
     assert call("get", end(shop["entity"].id, grant.id), superuser()).status_code == 405
     grant.refresh_from_db()
     assert grant.ended_at is None
+
+
+def test_a_company_still_being_set_up_has_no_allowance_yet(shop, policy):
+    """The user, 2026-12-03: the HKD 20 comes only once its trials are created."""
+    Entity.objects.filter(id=shop["other"].id).update(status="onboarding")
+
+    rows = {r["name"]: r for r in call("get", LIST, superuser()).json()["companies"]}
+
+    other = rows["Other Co"]
+    assert (other["percent_left"], other["hkd_given"], other["blocked"], other["why"]) == (0, None, True, "no_subscription")

@@ -173,6 +173,8 @@ def ai_companies(request: HttpRequest) -> HttpResponse:
             "name": r["name"],
             "percent_left": allowance.percent_left,
             "blocked": allowance.blocked,
+            # why it can't read: "used_up" | "no_subscription" | None (the user, 2026-12-03)
+            "why": allowance.why,
             "hkd_used": hkd_used,
             "hkd_given": hkd_given,
             "tokens_used": used,
