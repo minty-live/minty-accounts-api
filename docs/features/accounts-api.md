@@ -558,8 +558,11 @@ pointing at nothing.
   marks an open matching and why - `first` (above), `new_accounts`, `new_org`, `change` - and every
   pending check reads it. A connect decides (`needs_matching(entity, tenant)`): another organisation
   than the one recorded → `new_org`, matched from scratch (copies + automatic picks only; nothing
-  mirrored, archived or deleted before Finish; this used to mirror the new chart over the old one);
-  the same organisation with an account not linked yet (made in Minty meanwhile), or any account or
+  mirrored, archived or deleted before Finish; this used to mirror the new chart over the old one).
+  The same organisation with an active account still linked to ANOTHER organisation's copy
+  (`_switch_unfinished`) → `new_org` again: a Disconnect closes a new organisation's matching but
+  keeps the new organisation, and the next connect used to only sync (Company of Friends, 2026-12-03:
+  its 4000/6900 accounts deleted). The same organisation with an account not linked yet (made in Minty meanwhile), or any account or
   contact changed in Minty while Xero was off (`minty_changed_at`, minty-db v0.21; the user, 2026-11-27:
   a disconnected company is Minty-only) → `new_accounts`; its contacts step then also asks the marked
   contacts linked to this organisation, each starting on its own Xero contact (`_prefill_contact_links`;

@@ -952,6 +952,29 @@ def test_a_new_organisation_with_the_old_ones_contact_ids_lets_the_matches_be_sw
     assert (wing.xero_contact_id, wing.xero_org_id) == ("c-abc", ORG2)
 
 
+def test_a_disconnect_during_a_new_organisations_matching_asks_again_at_the_next_connect(connected, xero,
+                                                                                          monkeypatch):
+    """Company of Friends, 2026-12-03: a Disconnect closed the new organisation's matching but kept the new
+    organisation, so the next connect saw "the same organisation" and only synced - deleting the accounts
+    that organisation lacks. Accounts still linked to another organisation mean the switch never finished:
+    the next connect asks for the matching again (the user's pick)."""
+    from xero.services.disconnect import disconnect_entity_from_xero
+
+    _to_new_org(connected, xero, monkeypatch)
+    disconnect_entity_from_xero(connected["entity"].id)
+    company = Entity.objects.get(id=connected["entity"].id)
+    assert (company.xero_matching, company.xero_org_id) == (None, ORG2)
+    assert matching.needs_matching(company, ORG2) == "new_org"
+
+
+def test_a_finished_new_organisation_asks_nothing_at_the_next_connect(connected, xero, monkeypatch):
+    _to_new_org(connected, xero, monkeypatch)
+    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
+    resp = call("post", BASE + "/finish", connected["admin"], connected["entity"].id)
+    assert resp.status_code == 200, resp.content
+    assert matching.needs_matching(Entity.objects.get(id=connected["entity"].id), ORG2) is None
+
+
 def test_changing_the_matches_leaves_an_archived_account_to_its_own_map(connected):
     """Same organisation: an account Xero archived is mapped one at a time (A3), not in a change."""
     _gone(connected, "rent")

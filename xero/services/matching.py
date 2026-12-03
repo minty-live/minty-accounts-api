@@ -218,11 +218,24 @@ def needs_matching(entity: Entity, tenant_id=None) -> str | None:
         return None
     if str(entity.xero_org_id) != str(tenant_id):
         return "new_org" if scope_accounts(entity.id, tenant_id, "new_org").exists() else None
+    if _switch_unfinished(entity.id, tenant_id):
+        return "new_org"
     if entity.setup_mode == "xero":
         accounts, contacts = changed_offline(entity.id)
         if own_accounts(entity.id).exists() or accounts.exists() or contacts.exists():
             return "new_accounts"
     return None
+
+
+def _switch_unfinished(entity_id, org) -> bool:
+    """A switch to ``org`` that never finished: an active account still linked to ANOTHER organisation.
+    A Disconnect closes the new organisation's matching but keeps the new organisation (Company of
+    Friends, 2026-12-03), so without this the next connect sees "the same organisation" and only syncs,
+    deleting what that organisation lacks. Only Finish moves accounts to the new organisation, so none
+    is left on another one in a finished company. Contacts are no sign: older switches left some."""
+    other = XeroAccount.objects.filter(entity_id=entity_id).exclude(xero_org_id=str(org)).values("id")
+    return (_active_accounts(entity_id).exclude(xero_account_id__isnull=True).exclude(xero_account_id="")
+            .filter(xero_account_link_id__in=other).exists())
 
 
 def accounts_pending(entity: Entity) -> bool:
