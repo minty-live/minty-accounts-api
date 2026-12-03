@@ -38,6 +38,7 @@ import logging
 
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse
+from django.utils import timezone
 from minty_db.models import MarketingConsent, TermsConsent, User
 
 from hub import registry
@@ -150,7 +151,9 @@ def record_marketing(request: HttpRequest, user_id, opted_in: bool, source: str)
     if marketing_choice(user_id) is opted_in:
         return False
     ip, agent = _client_details(request)
-    MarketingConsent.objects.create(user_id=user_id, opted_in=opted_in,
+    # The app's clock, not the column's now(): Postgres freezes now() for a whole transaction, so two
+    # choices in one would tie and "the latest" would be a coin toss.
+    MarketingConsent.objects.create(user_id=user_id, opted_in=opted_in, changed_at=timezone.now(),
                                     wording_version=registry.MARKETING_WORDING_VERSION,
                                     scope=registry.MARKETING_SCOPE, source=source, ip_address=ip, user_agent=agent)
     return True
