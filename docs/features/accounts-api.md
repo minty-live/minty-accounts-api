@@ -527,8 +527,11 @@ pointing at nothing.
   - each daily-closing contact still empty (`slots`: `cash_sale`, `director`, `discrepancy` - no
     `cash_sale` when every sale is banked, none without a settings row; Xero's books need them,
     petty-cash-api `xero_settings.PETTYCASH_SLOTS`), which always takes a Xero contact;
-  - the Xero contacts to pick from (active copies), each with `held_by`: the Minty contact linked to it,
-    or the supplier whose pick it is. **Matching never merges** (the user, 2026-11-25):
+  - the Xero contacts to pick from (active copies), each with `held_by`: the Minty contact linked to it
+    in THIS organisation (or with none recorded), or the supplier whose pick it is. A link to another
+    organisation holds nothing: a new organisation can carry the old one's contact ids (Xero demo
+    companies are copies of one template; Company of Friends, 2026-12-03), so suppliers may swap them,
+    and Finish lets go of the old links first (`uq_xcs_entity_contact`). **Matching never merges** (the user, 2026-11-25):
     - a held one is never picked for a supplier: `auto_pick_contacts` skips it and `PATCH` refuses it
       (409 `merge.CONTACT_TAKEN`, "... Merge the two in Settings first, or choose another contact.");
     - a daily-closing slot may take it (that is no merge);

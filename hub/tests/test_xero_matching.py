@@ -926,6 +926,32 @@ def test_a_contact_of_the_old_organisation_answered_new_lets_go_of_its_old_link(
     assert (log.kind, log.xero_guid, log.xero_org_id) == ("unlinked", "c-wing", ORG)
 
 
+def test_a_new_organisation_with_the_old_ones_contact_ids_lets_the_matches_be_swapped(connected, xero, monkeypatch):
+    """A new organisation can carry the old one's contact ids (Xero demo companies are copies of one
+    template - Company of Friends, 2026-12-03). A link to the OLD organisation holds nothing in the new
+    one: the suppliers are being matched again here, so two of them may swap Xero contacts."""
+    entity, admin = connected["entity"], connected["admin"]
+    xero.contacts = [*xero.contacts, {"ContactID": "c-wing", "Name": "Wing Lee Trading", "ContactStatus": "ACTIVE"}]
+    abc = _old_org_contact(connected, "ABC Supplies", "c-abc", used=True)
+    wing = _old_org_contact(connected, "Wing Lee Trading", "c-wing")
+    body = _to_new_org(connected, xero, monkeypatch)  # same contact ids in the new organisation
+    options = {o["name"]: o for o in body["contacts"]["options"]}
+    assert options["ABC Supplies"]["held_by"] in (None, "ABC Supplies")
+
+    assert _answer(connected, {"contact_id": str(wing.id), "xero_contact_id": None}).status_code == 200
+    resp = _answer(connected, {"contact_id": str(abc.id), "xero_contact_id": str(_contact_copy("c-wing", ORG2).id)})
+    assert resp.status_code == 200, resp.content
+    resp = _answer(connected, {"contact_id": str(wing.id), "xero_contact_id": str(_contact_copy("c-abc", ORG2).id)})
+    assert resp.status_code == 200, resp.content
+    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
+    resp = call("post", BASE + "/finish", admin, entity.id)
+    assert resp.status_code == 200, resp.content
+    abc.refresh_from_db()
+    wing.refresh_from_db()
+    assert (abc.xero_contact_id, abc.xero_org_id) == ("c-wing", ORG2)
+    assert (wing.xero_contact_id, wing.xero_org_id) == ("c-abc", ORG2)
+
+
 def test_changing_the_matches_leaves_an_archived_account_to_its_own_map(connected):
     """Same organisation: an account Xero archived is mapped one at a time (A3), not in a change."""
     _gone(connected, "rent")

@@ -481,12 +481,21 @@ def _drop_stale_contact_drafts(entity_id, org, reason) -> None:
     ContactMatchDraft.objects.filter(entity_id=entity_id).exclude(id__in=keep).delete()
 
 
-def _held_contacts(entity_id, suppliers, by_contact) -> tuple[dict, dict]:
+def _holders(entity_id, org):
+    """The Minty contacts that hold a Xero contact of ``org``: linked to that organisation (or to none
+    recorded, the older links). A link to ANOTHER organisation holds nothing here - its contact is being
+    matched again in this step, and a new organisation can carry the old one's contact ids (Xero demo
+    companies are copies of one template: Company of Friends, 2026-12-03)."""
+    return XeroContactSync.objects.filter(entity_id=entity_id).filter(
+        Q(xero_org_id=str(org)) | Q(xero_org_id__isnull=True))
+
+
+def _held_contacts(entity_id, org, suppliers, by_contact) -> tuple[dict, dict]:
     """Who already has each Xero contact (matching and merging are separate - the user, 2026-11-25):
     by Xero id, the Minty contact linked to it (outside the step); by copy id, the supplier whose pick
     it is. Such a contact is never picked for another supplier - the person merges the two first."""
     in_scope = {s.id for s in suppliers}
-    linked = {r.xero_contact_id: r for r in XeroContactSync.objects.filter(entity_id=entity_id).exclude(
+    linked = {r.xero_contact_id: r for r in _holders(entity_id, org).exclude(
         xero_contact_id__isnull=True).exclude(xero_contact_id="").exclude(id__in=in_scope)}
     names_of = {s.id: s.name for s in suppliers}
     picked = {d.xero_contact_id: names_of[cid] for cid, d in by_contact.items() if d.xero_contact_id}
@@ -517,7 +526,7 @@ def auto_pick_contacts(entity_id, org, reason="first") -> int:
     ignored), when there is one and no other contact has it."""
     suppliers, slots = contact_scope(entity_id, org, reason)
     by_contact, _ = _contact_drafts(entity_id, suppliers, slots)
-    linked, picked = _held_contacts(entity_id, suppliers, by_contact)
+    linked, picked = _held_contacts(entity_id, org, suppliers, by_contact)
     by_name: dict = {}
     for copy in _contact_copies(entity_id, org):
         key = names.name_key(copy.name)
@@ -548,7 +557,7 @@ def read_contacts(entity: Entity) -> dict:
     org, reason = entity.xero_org_id, entity.xero_matching
     suppliers, slots = contact_scope(entity.id, org, reason)
     by_contact, by_slot = _contact_drafts(entity.id, suppliers, slots)
-    linked, picked = _held_contacts(entity.id, suppliers, by_contact)
+    linked, picked = _held_contacts(entity.id, org, suppliers, by_contact)
 
     def held_by(copy):
         holder = linked.get(copy.xero_guid)
@@ -827,7 +836,7 @@ def pick_contact(entity_id, user_id, *, contact_id=None, slot=None, xero_contact
                                           status="ACTIVE").first()
         if copy is None:
             raise Refused(NOT_A_CONTACT, 400)
-        holder = (XeroContactSync.objects.filter(entity_id=entity_id, xero_contact_id=copy.xero_guid)
+        holder = (_holders(entity_id, entity.xero_org_id).filter(xero_contact_id=copy.xero_guid)
                   .exclude(id=contact_id).first())
         if holder is not None and (holder.record_status != "active" or holder.merged_into_id is not None):
             raise Refused(taken_by_archived(holder))
@@ -1058,6 +1067,13 @@ def _apply_contacts(entity: Entity, batch, user_id) -> dict:
     if any(i not in copies for i in picked):
         raise Refused(CONTACT_GONE)
     counts = {"linked": 0, "new": 0, "slots": 0}
+    # A supplier still on the old organisation's Xero contact lets go of it first: (company, Xero id) is
+    # unique, and a new organisation can carry the old one's ids, so two suppliers may swap them.
+    moving = [s.id for s in suppliers if s.xero_contact_id and s.xero_org_id != org
+              and not by_contact[s.id].add_to_xero]
+    if moving:
+        XeroContactSync.objects.filter(id__in=moving).update(xero_contact_id=None, xero_org_id=None,
+                                                             xero_contact_link_id=None)
     for supplier in suppliers:
         draft = by_contact[supplier.id]
         if draft.add_to_xero:
@@ -1073,7 +1089,7 @@ def _apply_contacts(entity: Entity, batch, user_id) -> dict:
                                                 xero_guid=supplier.xero_contact_id, changed_by=user_id)
             continue
         copy = copies[draft.xero_contact_id]
-        stored = (XeroContactSync.objects.filter(entity_id=entity.id, xero_contact_id=copy.xero_guid)
+        stored = (_holders(entity.id, org).filter(xero_contact_id=copy.xero_guid)
                   .exclude(id=supplier.id).first())
         if stored is not None:
             if stored.record_status != "active" or stored.merged_into_id is not None:
@@ -1086,7 +1102,7 @@ def _apply_contacts(entity: Entity, batch, user_id) -> dict:
     columns = dict(PETTYCASH_CONTACTS)
     for slot in slots:
         copy = copies[by_slot[slot].xero_contact_id]
-        holder = XeroContactSync.objects.filter(entity_id=entity.id, xero_contact_id=copy.xero_guid).first()
+        holder = _holders(entity.id, org).filter(xero_contact_id=copy.xero_guid).first()
         if holder is None:
             holder = XeroContactSync.objects.create(entity_id=entity.id, xero_contact_id=copy.xero_guid, xero_org_id=org,
                                                     name=copy.name[:150], xero_contact_link_id=copy.id)
