@@ -737,6 +737,10 @@ def test_a_change_can_swap_two_accounts_and_keeps_the_publish_date(connected):
     assert _pick_in(connected, "rent", "x-wages").status_code == 200
     assert _pick_in(connected, "wages", "x-rent").status_code == 200
 
+    # the log lines Finish writes are told apart by their batch, never by `changed_at`: inside the
+    # test's transaction Postgres freezes now(), so the setup's lines share Finish's timestamp and
+    # "the latest by changed_at" picked either batch (flaky on main's CI, 2026-12-04)
+    batches_before = set(AccountChangeLog.objects.filter(entity_id=entity.id).values_list("batch_id", flat=True))
     resp = call("post", BASE + "/finish", admin, entity.id)
     assert resp.status_code == 200, resp.content
     assert AccountInfo.objects.get(id=connected["rent"].id).xero_account_id == "x-wages"
@@ -744,8 +748,8 @@ def test_a_change_can_swap_two_accounts_and_keeps_the_publish_date(connected):
     company = Entity.objects.get(id=entity.id)
     assert (company.xero_matching, company.status) == (None, "connected")
     assert company.xero_publish_from == date(2026, 1, 1), "only what is published from now on"
-    latest = AccountChangeLog.objects.filter(entity_id=entity.id).order_by("-changed_at").first()
-    changed = AccountChangeLog.objects.filter(batch_id=latest.batch_id)
+    changed = AccountChangeLog.objects.filter(entity_id=entity.id).exclude(batch_id__in=batches_before)
+    assert len(set(changed.values_list("batch_id", flat=True))) == 1, "Finish writes one batch"
     assert sorted(changed.values_list("account_id", flat=True)) == sorted([connected["rent"].id, wages.id]), (
         "the unchanged matches write no log line")
 
