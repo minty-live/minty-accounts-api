@@ -320,3 +320,108 @@ def test_a_failed_send_is_a_502(db, inbox, monkeypatch):
     monkeypatch.setattr("django.core.mail.EmailMessage.send", broken)
     resp = call("post", "/api/me/contact", make_user(), MESSAGE)
     assert resp.status_code == 502 and "help@minty.test" in resp.json()["error"]
+
+
+# ---- Talk to Minty: attached files (user, 2026-12-04) -----------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+PDF = b"%PDF-1.4\n%%EOF\n"
+JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 16
+WEBP = b"RIFF\x10\0\0\0WEBPVP8 " + b"\0" * 8
+HEIC = b"\0\0\0\x18ftypheic" + b"\0" * 12
+ZIP = b"PK\x03\x04" + b"\0" * 26
+OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 8
+CSV = b"date,amount\n2026-12-04,12.50\n"
+
+
+def upload(name, data):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    return SimpleUploadedFile(name, data, content_type="application/octet-stream")
+
+
+def post_form(person, files, **change):
+    """The form the apps post since v0.49 (``contactFormData``): the answers, a ``files`` part each."""
+    return Client().post("/api/me/contact", {**MESSAGE, **change, "files": files}, HTTP_ORIGIN=WEB,
+                         HTTP_AUTHORIZATION=f"Bearer {token(person.id)}")
+
+
+def test_a_form_without_files_sends_as_the_json_did(db, inbox):
+    resp = post_form(make_user(), [])
+    assert (resp.status_code, resp.json()) == (200, {"sent": True, "reply_to": "reply@test.com"})
+    sent, = mail.outbox
+    assert sent.attachments == [] and "Hello<br>" in sent.body and "<td style='padding:4px 0'>None</td>" in sent.body
+
+
+def test_a_urlencoded_form_sends_too(db, inbox):
+    """minty-onboarding-api passes a form without files on urlencoded (``requests``' way)."""
+    from urllib.parse import urlencode
+
+    resp = Client().post("/api/me/contact", urlencode(MESSAGE), content_type="application/x-www-form-urlencoded",
+                         HTTP_ORIGIN=WEB, HTTP_AUTHORIZATION=f"Bearer {token(make_user().id)}")
+    assert resp.status_code == 200 and len(mail.outbox) == 1
+
+
+def test_every_allowed_kind_is_attached_with_the_type_its_content_shows(db, inbox):
+    files = [upload("shot.png", PNG), upload("Report.PDF", PDF), upload("photo.jpeg", JPEG), upload("p.webp", WEBP),
+             upload("iphone.heic", HEIC)]
+    assert post_form(make_user(), files).status_code == 200
+    sent, = mail.outbox
+    assert [(name, mime) for name, _, mime in sent.attachments] == [
+        ("shot.png", "image/png"), ("Report.PDF", "application/pdf"), ("photo.jpeg", "image/jpeg"),
+        ("p.webp", "image/webp"), ("iphone.heic", "image/heic")]
+    assert sent.attachments[0][1] == PNG
+    assert "shot.png" in sent.body and "iphone.heic" in sent.body
+
+
+def test_spreadsheets_csv_and_word_files_are_attached(db, inbox):
+    files = [upload("export.xlsx", ZIP), upload("old.xls", OLE), upload("rows.csv", CSV), upload("letter.docx", ZIP)]
+    assert post_form(make_user(), files).status_code == 200
+    assert [mime for _, _, mime in mail.outbox[0].attachments] == [
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel",
+        "text/csv", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+
+
+@pytest.mark.parametrize("files, sentence", [
+    ([upload(f"p{i}.png", PNG) for i in range(6)], "That's more than 5 files. Attach 5 or fewer."),
+    ([upload("big.pdf", b"%PDF" + b"\0" * (contact.FILES_MAX_BYTES - 3))],
+     "These files are over 10 MB together. Remove one or attach smaller files."),
+    ([upload("setup.exe", b"MZ\x90\0")],
+     "setup.exe can't be attached. Attach photos, PDFs, spreadsheets, CSV or Word files."),
+    ([upload("fake.pdf", PNG)],
+     "fake.pdf can't be attached. Attach photos, PDFs, spreadsheets, CSV or Word files."),
+    ([upload("bin.csv", b"a,b\n\0\0")],
+     "bin.csv can't be attached. Attach photos, PDFs, spreadsheets, CSV or Word files."),
+    ([upload("blank.png", b"")], "blank.png is empty. Attach the file again."),
+])
+def test_files_past_the_limits_or_of_another_kind_are_refused(db, inbox, files, sentence):
+    resp = post_form(make_user(), files)
+    assert (resp.status_code, resp.json()) == (422, {"error": contact.REFUSED, "fields": {"files": sentence}})
+    assert mail.outbox == []
+
+
+def test_a_file_name_is_one_clean_line_without_a_path(db, inbox):
+    assert post_form(make_user(), [upload("..\\..\\re\x07port\t1.png", PNG)]).status_code == 200
+    assert mail.outbox[0].attachments[0][0] == "report1.png"
+
+
+def test_a_long_file_name_is_shortened_keeping_its_extension(db, inbox):
+    assert post_form(make_user(), [upload("x" * 300 + ".pdf", PDF)]).status_code == 200
+    name = mail.outbox[0].attachments[0][0]
+    assert len(name) == contact.FILE_NAME_MAX and name.endswith(".pdf")
+
+
+def test_a_form_is_checked_as_the_json_is(db, inbox):
+    resp = post_form(make_user(), [upload("shot.png", PNG)], topic="Other")
+    assert resp.status_code == 422 and "topic" in resp.json()["fields"]
+    me = make_user("second@test.com")
+    theirs = acme(make_user("other@test.com"))
+    assert post_form(me, [upload("shot.png", PNG)], entity=str(theirs.id)).status_code == 403
+    assert mail.outbox == []
+
+
+def test_files_count_toward_the_hourly_limit_like_any_message(db, inbox):
+    me = make_user()
+    for _ in range(contact.HOURLY_LIMIT):
+        assert post_form(me, [upload("shot.png", PNG)]).status_code == 200
+    assert post_form(me, [upload("shot.png", PNG)]).status_code == 429
