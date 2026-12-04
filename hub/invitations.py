@@ -33,6 +33,8 @@ from django.core.mail import EmailMessage
 from django.db import transaction
 from minty_db.models import Entity, Invitation, User, UserEntity
 
+from hub.mail_dark import DARK_META, DARK_STYLE
+
 logger = logging.getLogger("minty-accounts-api")
 
 INVITATION_TTL_DAYS = int(os.environ.get("INVITATION_TTL_DAYS", 7))
@@ -240,7 +242,7 @@ def _build_invitation_html(
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="x-apple-disable-message-reformatting">
-<title>You&#39;ve been invited to Minty</title>
+{DARK_META}<title>You&#39;ve been invited to Minty</title>
 <!--[if mso]>
 <xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml>
 <![endif]-->
@@ -260,25 +262,25 @@ def _build_invitation_html(
     .m-btn    {{ display:block !important;
                 padding-left:16px !important; padding-right:16px !important; }}
   }}
-</style>
+{DARK_STYLE}</style>
 </head>
-<body style="margin:0;padding:0;font-family:'Inter',Arial,Helvetica,sans-serif;background:#f5f7fa;">
+<body class="d-page" style="margin:0;padding:0;font-family:'Inter',Arial,Helvetica,sans-serif;background:#f5f7fa;">
   <div style="display:none;font-size:1px;color:#f5f7fa;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;">
     {inviter_name} invited you to join {entity_name} on Minty.
   </div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="d-page"
          style="background:#f5f7fa;">
     <tr><td align="center" class="m-wrap" style="padding:40px 12px;">
 
       <!--[if mso]>
       <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0"><tr><td>
       <![endif]-->
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="m-card"
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="m-card d-card"
              style="width:100%;max-width:520px;background:#ffffff;border-radius:16px;
                     overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
 
         <!-- Header: the Minty mark -->
-        <tr><td class="m-header"
+        <tr><td class="m-header d-card"
                 style="background:#ffffff;
                        padding:24px 40px;text-align:center;">
           <img src="{logo_url}" alt="Minty" width="102"
@@ -287,26 +289,26 @@ def _build_invitation_html(
 
         <!-- Body -->
         <tr><td class="m-pad m-body" style="padding:36px 40px 0 40px;">
-          <h1 class="m-h1" style="color:#16202e;font-size:22px;margin:0 0 8px 0;text-align:center;">
+          <h1 class="m-h1 d-title" style="color:#16202e;font-size:22px;margin:0 0 8px 0;text-align:center;">
             You&#39;ve Been Invited!
           </h1>
-          <p style="color:#6b7380;font-size:14px;text-align:center;margin:0 0 28px 0;">
+          <p class="d-text" style="color:#6b7380;font-size:14px;text-align:center;margin:0 0 28px 0;">
             Join your team on Minty and start collaborating.
           </p>
         </td></tr>
 
         <tr><td class="m-pad" style="padding:0 40px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="d-sunk"
                  style="background:#f5f7fa;border-radius:10px;">
-            <tr><td style="padding:20px 24px;color:#6b7380;font-size:14px;line-height:1.7;
+            <tr><td class="d-text" style="padding:20px 24px;color:#6b7380;font-size:14px;line-height:1.7;
                            word-break:break-word;">
               <p style="margin:0 0 6px 0;">
                 <strong>{inviter_name}</strong> has invited you to join
               </p>
               <p style="margin:0 0 6px 0;font-size:18px;">
-                <strong style="color:#2e9b9b;">{entity_name}</strong>
+                <strong class="d-link" style="color:#2e9b9b;">{entity_name}</strong>
               </p>
-              <p style="margin:0;color:#6b7380;">
+              <p class="d-text" style="margin:0;color:#6b7380;">
                 Role: <strong>{role_display}</strong>
               </p>
             </td></tr>
@@ -327,16 +329,16 @@ def _build_invitation_html(
         <!-- The link as plain text: a mail service's click tracker rewrites only <a> links, so this
              one still reaches Minty when the tracker is down -->
         <tr><td class="m-pad" style="padding:0 40px 24px 40px;text-align:center;">
-          <p style="color:#6b7380;font-size:12px;line-height:1.5;margin:0;word-break:break-all;">
+          <p class="d-text" style="color:#6b7380;font-size:12px;line-height:1.5;margin:0;word-break:break-all;">
             If the button doesn&#39;t open, copy this link into your browser:<br />
             {accept_url}
           </p>
         </td></tr>
 
         <!-- Footer -->
-        <tr><td class="m-pad"
+        <tr><td class="m-pad d-rule"
                 style="padding:16px 40px 24px 40px;text-align:center;border-top:1px solid #eef1f4;">
-          <p style="color:#8b93a0;font-size:12px;line-height:1.5;margin:0;">
+          <p class="d-mute" style="color:#8b93a0;font-size:12px;line-height:1.5;margin:0;">
             If you did not expect this invitation you can safely ignore this email.<br />
             &copy; {_current_year()} Daily Minty Limited
           </p>

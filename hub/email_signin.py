@@ -45,6 +45,7 @@ from minty_db.models import EmailOtp, User
 
 from core.flask_json import flask_json
 from hub import invitations, parked, registry
+from hub.mail_dark import DARK_META, DARK_STYLE
 from hub.public import _open_cors
 from hub.rules import EMAIL_ASCII_MESSAGE, is_ascii_email
 from hub.session import flash, safe_internal_path, sign_in
@@ -192,14 +193,17 @@ def _send_code_email(email: str, code: str) -> bool:
 
 def _code_email_html(code: str) -> str:
     return f"""\
-<!DOCTYPE html><html><body style="margin:0;padding:40px 0;font-family:Arial,Helvetica,sans-serif;background:#f5f7fa;">
-  <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
-    <table width="460" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:16px;padding:36px 40px;box-shadow:0 4px 24px rgba(0,0,0,.08);">
+<!DOCTYPE html><html><head>
+{DARK_META}<style>
+{DARK_STYLE}</style>
+</head><body class="d-page" style="margin:0;padding:40px 0;font-family:Arial,Helvetica,sans-serif;background:#f5f7fa;">
+  <table class="d-page" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+    <table class="d-card" width="460" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:16px;padding:36px 40px;box-shadow:0 4px 24px rgba(0,0,0,.08);">
       <tr><td style="text-align:center;">
-        <h1 style="color:#16202e;font-size:20px;margin:0 0 8px;">Your sign-in code</h1>
-        <p style="color:#6b7380;font-size:14px;margin:0 0 24px;">Enter this code to continue to Minty.</p>
-        <div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#2e9b9b;">{code}</div>
-        <p style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS} seconds. If you didn't request it, you can ignore this email.</p>
+        <h1 class="d-title" style="color:#16202e;font-size:20px;margin:0 0 8px;">Your sign-in code</h1>
+        <p class="d-text" style="color:#6b7380;font-size:14px;margin:0 0 24px;">Enter this code to continue to Minty.</p>
+        <div class="d-link" style="font-size:34px;font-weight:700;letter-spacing:8px;color:#2e9b9b;">{code}</div>
+        <p class="d-mute" style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS} seconds. If you didn't request it, you can ignore this email.</p>
       </td></tr>
     </table>
   </td></tr></table>

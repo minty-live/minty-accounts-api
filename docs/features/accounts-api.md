@@ -251,7 +251,9 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   - The email is Flask's HTML, sent from `INVITE_FROM`. Its colours, and the sign-in code
     mail's, are the Minty tokens (owner, 2026-11-18): button #4FC7C7, the company
     name and the code link teal #2E9B9B, text #16202E/#6B7380/#8B93A0 - never Brand #54D3DA as a
-    fill (`hub/tests/test_mail_colours.py`). Its accept link is
+    fill (`hub/tests/test_mail_colours.py`). Both mails also read in a dark mail app (owner,
+    2026-12-04): the color-scheme metas and `hub/mail_dark.py`'s rules (`d-*` classes, Part 13's
+    Dark roles, `[data-ogsc]` for Outlook.com); the button is the same in both themes. Its accept link is
     `{ACCOUNTS_API_URL}/invitation/accept/<token>?fn=&ln=`, which stays Flask's page until Phase 6.
     The link is on the button and again as plain text under it ("If the button doesn't open, copy
     this link into your browser:"). Brevo's click tracking rewrites only the button's link, and its
