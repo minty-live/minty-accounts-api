@@ -248,9 +248,18 @@ The short id decides; the name is only for reading (`hub/addresses.py`):
   superuser), the tab's permission, the module switched on. **A module switched off** (expired,
   cancelled, never started) on `/petty-cash`, `/payment-request` or `/handoff/petty-cash-web`
   sends anyone who can see the company's subscription (accountant and up, `SUBSCRIPTION_VIEW`,
-  the list's own rule) to minty-web's Manage Subscriptions with that company's row open
-  (`/subscription/subscriptions?entity=<id>`, `_module_off`; owner, 2026-11-19); below
-  accountant it is still the warning back to the list. `/payment-request?request=<id>` lands
+  the list's own rule) to the company's Module & Subscription tab in minty-web
+  (`/entity/<shortid>/<name>/settings/modules`, `_module_off`; owner, 2026-12-04 - Manage
+  Subscriptions' row since 2026-11-19 before that); below accountant it is still the warning back
+  to the list, which for an ended trial says "This company's free trial of Petty Cash has ended. Ask
+  an admin to subscribe in Module & Subscription." (`module_off_warning`). **A free trial past
+  `trial_end` is already off** (`module_enabled`, and the entity list's `modules`;
+  `hub/module_trials.py` over `minty_shared.trials`, 2026-12-04): subscription-api's hourly
+  `close-trials` pass is what switches `entity_function_map.is_enabled` off, so up to an hour
+  after the end the switch still said "on" and the company was cut off mid-session instead of at
+  sign-in. Only a trial the pass is certain to expire counts - a never-billed cancelled trial, or a
+  running one with no payer on the company's due trials; one with a payer waits for the pass,
+  which may convert it. `/payment-request?request=<id>` lands
   on one request: a uuid, or its Payment No. as plain text, kept only when 1-255 characters with
   no control character, no backslash and no empty/`.`/`..` piece between slashes
   (`_request_segment`; anything else lands on the list), quoted into ONE path segment.

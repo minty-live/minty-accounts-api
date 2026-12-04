@@ -6,14 +6,21 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, quote, urlsplit
 
 import jwt
 import pytest
 from django.conf import settings
 from django.test import Client
-from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
+from minty_db.models import (
+    Entity,
+    EntityFunction,
+    EntityFunctionMap,
+    EntityModuleSubscription,
+    User,
+    UserEntity,
+)
 
 from hub import handoffs
 from hub.session_store import SessionStore
@@ -250,15 +257,16 @@ def cashier(shop):
 
 
 def subscriptions_row(resp, shop):
-    """minty-web's Manage Subscriptions with this company's row open (``?entity=``)."""
+    """minty-web's Module & Subscription tab for this company (owner, 2026-12-04)."""
     query = landing(resp, HUB)
-    assert query["next"] == [f"/subscription/subscriptions?entity={shop['entity'].id}"]
+    assert query["next"] == [f"/entity/{ref(shop['entity'])}/settings/modules"]
     assert claims(query)["entity_id"] == str(shop["entity"].id)
 
 
-def test_a_module_switched_off_opens_the_companys_row_in_manage_subscriptions(shop):
+def test_a_module_switched_off_opens_the_companys_module_and_subscription_tab(shop):
     """Owner, 2026-11-19: an expired (or never started) module sends someone who can see the
-    company's subscription to its row there, not back to the list with a warning."""
+    company's subscription there, not back to the list with a warning; 2026-12-04: to the
+    company's Module & Subscription tab (was Manage Subscriptions' row)."""
     shop["modules"]()
     client = login(Client(), shop["owner"])
     path = f"/entity/{ref(shop['entity'])}"
@@ -280,6 +288,37 @@ def test_a_module_switched_off_keeps_the_warning_below_accountant(shop):
         assert resp["Location"] == "/entity"
     shop["modules"]("PETTY_CASH")
     assert client.get(f"{path}/payment-request")["Location"] == iri(f"{path}/petty-cash")
+
+
+def lapsed_trial(shop, *, payer=None, code="PETTY_CASH"):
+    """The known gap (2026-12-02): ``trial_end`` 47 minutes ago, no payer, the switch still on
+    because subscription-api's hourly pass has not run."""
+    EntityModuleSubscription.objects.create(entity_id=shop["entity"].id, function_code=code, phase="trial",
+                                            payer_user_id=payer, trial_end=datetime.now(UTC) - timedelta(minutes=47))
+
+
+def test_a_trial_past_its_end_is_off_before_the_hourly_pass(shop):
+    lapsed_trial(shop)
+    client = login(Client(), shop["owner"])
+    subscriptions_row(client.get("/handoff/petty-cash-web", {"entity_id": str(shop["entity"].id)}), shop)
+    subscriptions_row(client.get(f"/entity/{ref(shop['entity'])}/petty-cash"), shop)
+
+
+def test_a_trial_past_its_end_tells_a_cashier_it_ended(shop):
+    lapsed_trial(shop)
+    client = login(Client(), cashier(shop))
+    assert client.get("/handoff/petty-cash-web", {"entity_id": str(shop["entity"].id)})["Location"] == "/entity"
+    flashed = parse_qs(urlsplit(landing(client.get("/entity"), HUB)["next"][0]).query)["flash"][0]
+    from hub.notices import read_notices
+
+    assert read_notices(flashed) == [{"category": "warning", "message": (
+        "This company's free trial of Petty Cash has ended. Ask an admin to subscribe in Module & Subscription.")}]
+
+
+def test_a_trial_with_a_payer_past_its_end_waits_for_the_pass(shop):
+    lapsed_trial(shop, payer=shop["owner"].id)
+    resp = login(Client(), shop["owner"]).get("/handoff/petty-cash-web", {"entity_id": str(shop["entity"].id)})
+    landing(resp, PETTY)
 
 
 def test_a_module_switched_off_gives_a_stranger_nothing(shop):

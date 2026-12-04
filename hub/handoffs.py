@@ -41,7 +41,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpR
 from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
 
 from core.flask_json import flask_json
-from hub import parked
+from hub import module_trials, parked
 from hub.addresses import canonical_redirect, canonical_ref, company_path, resolve
 from hub.front_door import signed_in_or_door
 from hub.links import handoff_origin, parse
@@ -73,7 +73,7 @@ ONBOARDING_TOKEN_MINUTES = 30  # every app the same (owner, 2026-11-19): 30 min,
 MODULE_BILL = "PAYMENT_REQUEST"
 MODULE_PETTY_CASH = "PETTY_CASH"
 MINTY_WEB_ENTITIES_PATH = "/entities"
-MINTY_WEB_SUBSCRIPTIONS_PATH = "/subscription/subscriptions"
+MINTY_WEB_MODULES_SUB = "/settings/modules"  # the company's Module & Subscription tab
 REQUEST_REFERENCE_MAX = 255
 NO_PERMISSION = "Hmm, it looks like you don't have permission to look there."
 NOT_FOUND = "Hmm, I looked everywhere but couldn't find that one."
@@ -109,7 +109,9 @@ def onboarding_token(user_id, sid: str = "") -> str:
 
 
 def module_enabled(entity_id, code: str) -> bool:
-    """``entity_function_map.is_enabled``; every unknown is NO."""
+    """``entity_function_map.is_enabled``, and not a free trial past ``trial_end`` that the hourly
+    pass will expire (``hub.module_trials``: the cut lands at sign-in, not mid-session); every
+    unknown is NO."""
     if code not in (MODULE_PETTY_CASH, MODULE_BILL):
         return False
     function = EntityFunction.objects.filter(function_code=code).first()
@@ -117,7 +119,18 @@ def module_enabled(entity_id, code: str) -> bool:
         logger.warning("Function %s not found - denying access", code)
         return False
     row = EntityFunctionMap.objects.filter(entity_id=entity_id, entity_function_id=function.id).first()
-    return bool(row and row.is_enabled)
+    return bool(row and row.is_enabled) and not module_trials.is_lapsed(entity_id, code)
+
+
+MODULE_NAMES = {MODULE_PETTY_CASH: "Petty Cash", MODULE_BILL: "Payment Request"}
+
+
+def module_off_warning(entity_id, code: str, otherwise: str) -> str:
+    """The list's warning for a module that is off: its free trial ended, or ``otherwise``."""
+    if module_trials.ended(entity_id, code):
+        return (f"This company's free trial of {MODULE_NAMES[code]} has ended. "
+                "Ask an admin to subscribe in Module & Subscription.")
+    return otherwise
 
 
 def _role(user: User, entity_id) -> str:
@@ -238,14 +251,15 @@ def _to_list(request: HttpRequest, message: str | None = None, category: str = "
 
 def _module_off(request: HttpRequest, user: User, entity_id, otherwise: Callable[[], HttpResponse]) -> HttpResponse:
     """A module switched off (expired, cancelled, never started): someone who can see the company's
-    subscription (accountant and up - the list's own rule) lands on its row in minty-web's Manage
-    Subscriptions (``?entity=`` opens it; owner, 2026-11-19); anyone else gets ``otherwise()`` (called
-    only then, so its warning is never flashed for a redirect)."""
+    subscription (accountant and up - the list's own rule) lands on the company's Module &
+    Subscription tab in minty-web (owner, 2026-12-04; was Manage Subscriptions' row since 11-19),
+    where an ended trial says "Trial Expired" beside Activate Subscription; anyone else gets
+    ``otherwise()`` (called only then, so its warning is never flashed for a redirect)."""
     org = _entity(entity_id)
     if org is None or not has_permission(user, Permission.SUBSCRIPTION_VIEW, str(org.id)):
         return otherwise()
     return HttpResponseRedirect(minty_web_landing_url(
-        request, f"{MINTY_WEB_SUBSCRIPTIONS_PATH}?{urlencode({'entity': str(org.id)})}", org, user))
+        request, minty_web_company_path(org.id, MINTY_WEB_MODULES_SUB), org, user))
 
 
 def _get_only(request: HttpRequest) -> HttpResponse | None:
@@ -293,7 +307,8 @@ def report_dashboard(request: HttpRequest, entity_id) -> HttpResponse:
         return early
     if not module_enabled(entity_id, MODULE_PETTY_CASH):
         return _module_off(request, user, entity_id,
-                           lambda: _to_list(request, "Petty Cash is not activated for this entity.", "warning"))
+                           lambda: _to_list(request, module_off_warning(
+                               entity_id, MODULE_PETTY_CASH, "Petty Cash is not activated for this entity."), "warning"))
     if not is_superuser(user) and not UserEntity.objects.filter(user_id=user.id).exists():
         return _to_list(request, "You'll need to create an entity before I can show you the report dashboard.", "info")
     if _entity(entity_id) is None:
@@ -357,8 +372,8 @@ def go_to_payment_requests(request: HttpRequest, entity_id) -> HttpResponse:
     if not module_enabled(org.id, MODULE_BILL):
         if has_permission(user, Permission.SUBSCRIPTION_VIEW, str(org.id)):
             return _module_off(request, user, org.id, lambda: HttpResponseRedirect(company_path(org.id, "petty-cash")))
-        flash(request, "The Payment module isn't switched on for this entity yet - an admin can turn it on in the "
-                       "entity's module settings.", "warning")
+        flash(request, module_off_warning(org.id, MODULE_BILL, "The Payment module isn't switched on for this entity "
+                                          "yet - an admin can turn it on in the entity's module settings."), "warning")
         return HttpResponseRedirect(company_path(org.id, "petty-cash"))
     page = "payment-request"
     if segment := _request_segment(request.GET.get("request", "")):
@@ -400,9 +415,9 @@ def handoff_petty_cash_web(request: HttpRequest) -> HttpResponse:
     if org.status == "onboarding":
         return HttpResponseRedirect(onboarding_launch_url(request, user, entity_name=org.name or "", entity_id=org.id))
     if not module_enabled(org.id, MODULE_PETTY_CASH):
-        return _module_off(request, user, org.id, lambda: _to_list(
-            request, "Petty Cash isn't switched on for this company yet - an admin can turn it on in the "
-                     "company's modules.", "warning"))
+        return _module_off(request, user, org.id, lambda: _to_list(request, module_off_warning(
+            org.id, MODULE_PETTY_CASH, "Petty Cash isn't switched on for this company yet - an admin can turn it on "
+                                       "in the company's modules."), "warning"))
     destination = safe_next(request.GET.get("next"), minty_web_company_path(org.id, "/petty-cash"))
     token = module_token(request, user.id, org.id, org.xero_org_id, _role(user, org.id),
                          module_enabled(org.id, MODULE_BILL), True)

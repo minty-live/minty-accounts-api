@@ -33,6 +33,7 @@ from minty_db.enums import SystemRole
 from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
 
 from core import subscription_client
+from hub import module_trials
 from hub.notices import read_notices
 from hub.policy import is_superuser
 from hub.transport import guard, refuse, respond
@@ -48,13 +49,17 @@ ARCHIVED_FILTERS = ("all", "active", "archived")
 
 
 def _modules(entity_ids: list) -> dict[str, set[str]]:
-    """Each company's switched-on modules: a map row with ``is_enabled``; no row is off."""
+    """Each company's switched-on modules: a map row with ``is_enabled``; no row is off. A free
+    trial past ``trial_end`` that the hourly pass will expire is already off
+    (``hub.module_trials``) - the list offers what the hand-off lets in."""
     codes = dict(EntityFunction.objects.filter(function_code__in=MODULE_CODES).values_list("id", "function_code"))
     found: dict[str, set[str]] = {str(e): set() for e in entity_ids}
     for entity_id, function_id in EntityFunctionMap.objects.filter(
             entity_id__in=entity_ids, entity_function_id__in=list(codes), is_enabled=True,
     ).values_list("entity_id", "entity_function_id"):
         found[str(entity_id)].add(str(codes[function_id]))
+    for entity_id, gone in module_trials.lapsed(entity_ids, MODULE_CODES).items():
+        found.get(entity_id, set()).difference_update(gone)
     return found
 
 

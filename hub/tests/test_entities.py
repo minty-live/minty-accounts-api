@@ -10,7 +10,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.test import Client
 from itsdangerous import URLSafeTimedSerializer
-from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
+from minty_db.models import (
+    Entity,
+    EntityFunction,
+    EntityFunctionMap,
+    EntityModuleSubscription,
+    User,
+    UserEntity,
+)
 
 from core import subscription_client
 from hub.tests.test_public_and_transport import make_user, token
@@ -118,6 +125,17 @@ def test_a_trial_badge_never_claims_a_module_that_is_off(db, catalogue, subscrip
     entry, = get(me).json()["entities"]
     assert (entry["trial_modules"], entry["trial_module_names"]) == (["PETTY_CASH"], ["Petty Cash"])
     assert entry["trial_ends_on"] == "2026-12-01"
+
+
+def test_a_trial_past_its_end_is_not_offered_before_the_hourly_pass(db, catalogue, subscriptions):
+    """Known gap 2026-12-02: the list offers only what the hand-off lets in - a payer-less trial past
+    ``trial_end`` is off although its switch waits for subscription-api's hourly pass."""
+    me = make_user()
+    entity = company("Acme", modules=("PETTY_CASH", "PAYMENT_REQUEST"), catalogue=catalogue, member=me)
+    EntityModuleSubscription.objects.create(entity_id=entity.id, function_code="PETTY_CASH", phase="trial",
+                                            trial_end=datetime.now(UTC) - timedelta(minutes=47))
+    entry, = get(me).json()["entities"]
+    assert entry["modules"] == ["PAYMENT_REQUEST"]
 
 
 def test_the_trial_end_is_the_earliest_on_the_companys_own_calendar(db, catalogue, subscriptions):
