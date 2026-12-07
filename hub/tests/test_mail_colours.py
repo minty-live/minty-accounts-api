@@ -11,9 +11,9 @@ from hub.invitations import _build_invitation_html
 PALETTE = {
     "#ffffff", "#fff", "#f5f7fa", "#eef1f4", "#16202e", "#6b7380", "#8b93a0",
     "#2e9b9b", "#4fc7c7",
-    # Dark (owner, 2026-12-04): Part 13's Dark roles - page, card, sunk, rule; title, text,
+    # Dark (the user, 2026-12-04): minty-www's navy - page, card, sunk, rule; title, text,
     # muted; link teal.
-    "#111313", "#181b1b", "#1e2222", "#242828", "#f8f9f9", "#bfc4c4", "#a3aaaa", "#83dde2",
+    "#0a1a21", "#0f242d", "#0c1f27", "#17323e", "#eef5f3", "#b4c4ca", "#8fa3ab", "#5ccfbf",
 }
 
 

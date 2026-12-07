@@ -6,8 +6,8 @@ dark rules - once the email says, with the two metas, that it is designed for bo
 Gmail and the Outlook phone apps redraw it themselves; nothing reaches those.
 
 The rules re-colour by class (``d-*``), with ``!important`` because the light colours are inline
-(the only styling Outlook and Gmail keep). The values are Part 13's Dark roles, as
-``@minty/shared``'s colors.css holds them. The teal button and its white label are the same in
+(the only styling Outlook and Gmail keep). The values are minty-www's navy, the Dark
+roles ``@minty/shared``'s colors.css holds (v0.53). The teal button and its white label are the same in
 both themes (D-02), so no rule names the button.
 """
 
@@ -20,14 +20,14 @@ DARK_META = (
 
 # role class -> declaration (Dark)
 _RULES = {
-    "d-page": "background:#111313",  # surface/page
-    "d-card": "background:#181b1b",  # surface/card
-    "d-sunk": "background:#1e2222",  # surface/sunk
-    "d-title": "color:#f8f9f9",  # text/primary
-    "d-text": "color:#bfc4c4",  # text/secondary
-    "d-mute": "color:#a3aaaa",  # text/muted
-    "d-link": "color:#83dde2",  # text/link
-    "d-rule": "border-top-color:#242828",  # border/subtle
+    "d-page": "background:#0a1a21",  # surface/page
+    "d-card": "background:#0f242d",  # surface/card
+    "d-sunk": "background:#0c1f27",  # surface/sunk
+    "d-title": "color:#eef5f3",  # text/primary
+    "d-text": "color:#b4c4ca",  # text/secondary
+    "d-mute": "color:#8fa3ab",  # text/muted
+    "d-link": "color:#5ccfbf",  # text/link
+    "d-rule": "border-top-color:#17323e",  # border/subtle
 }
 
 
