@@ -134,6 +134,10 @@ NOT_CHANGING = "There's no change of matches to cancel."
 #: Why a matching is open (``entities.xero_matching``).
 REASONS = ("first", "new_accounts", "new_org", "change")
 CONTACTS_UNANSWERED = "Xero didn't send your contacts just now. Mind trying again in a moment?"
+#: Xero answered 403 (production, 2026-12-03): connecting again is the way on, not waiting.
+ACCESS_LOST = "Xero no longer lets Minty read this organisation. Connect to Xero again to carry on."
+#: The refusal's ``code`` when connecting to Xero again is the way on (minty-web shows Connect to Xero).
+RECONNECT = "xero_reconnect"
 #: Daily closing moves cash from the float to the bank: they are two accounts (onboarding's
 #: accounting.SAME_BANK), so they never share a Xero account - combining would make them one.
 SAME_BANK = (
@@ -143,11 +147,12 @@ SAME_BANK = (
 
 
 class Refused(Exception):
-    """A refusal with its sentence and status (the hub answers ``{"error": ...}``)."""
+    """A refusal with its sentence and status (the hub answers ``{"error": ...}``, plus ``code``
+    when it has one)."""
 
-    def __init__(self, message: str, status: int = 409):
+    def __init__(self, message: str, status: int = 409, code: str | None = None):
         super().__init__(message)
-        self.message, self.status = message, status
+        self.message, self.status, self.code = message, status, code
 
 
 # ---- reading -----------------------------------------------------------------------------------
@@ -669,14 +674,19 @@ def read(entity: Entity) -> dict:
 # ---- begin, pick, refresh ------------------------------------------------------------------------
 
 
-def _fill_copies(entity_id, access_token, org) -> None:
-    accounts = sync.fetch_active_accounts(access_token, org)
+def _fill_copies(entity_id, access_token, org, *, raise_lost=False) -> None:
+    """``raise_lost`` (Refresh): a 403 is ``Refused(ACCESS_LOST)``; a connect's ``begin`` keeps
+    ``MirrorFailed`` for every failure."""
+    try:
+        accounts = sync.fetch_active_accounts(access_token, org, raise_lost=raise_lost)
+        contacts = sync.fetch_contacts(access_token, org, raise_lost=raise_lost) if accounts else None
+    except sync.AccessLost:
+        raise Refused(ACCESS_LOST, 409, RECONNECT) from None
     if not accounts:
         logger.error("xero matching: no chart of accounts from Xero for company %s (org %s)", entity_id, org)
         raise MirrorFailed("no chart of accounts")
     sync.lock(entity_id)
     sync._copy_accounts(entity_id, {a["AccountID"]: a for a in accounts if a.get("AccountID")}, org)
-    contacts = sync.fetch_contacts(access_token, org)
     if contacts:
         sync._copy_contacts(entity_id, contacts, org)
 
@@ -888,7 +898,7 @@ def refresh(entity_id, access_token, *, throttle=False) -> dict:
         logger.info("xero matching: company %s's chart read under 2 minutes ago; not read again", entity_id)
         return read(entity)
     with transaction.atomic():
-        _fill_copies(entity_id, access_token, entity.xero_org_id)
+        _fill_copies(entity_id, access_token, entity.xero_org_id, raise_lost=True)
         auto_pick(entity_id, entity.xero_org_id, entity.xero_matching)
         _drop_stale_contact_drafts(entity_id, entity.xero_org_id, entity.xero_matching)
         auto_pick_contacts(entity_id, entity.xero_org_id, entity.xero_matching)
@@ -1151,7 +1161,10 @@ def link_suppliers(entity_id, access_token, org, user_id) -> list[str]:
     2026-11-19). One whose Xero contact another Minty contact already has stays unlinked - matching never
     merges (the user, 2026-11-25). Each in its own transaction. Returns no names: nothing can be refused
     (the list stays for the routes' answer)."""
-    contacts = sync.fetch_contacts(access_token, org)
+    try:
+        contacts = sync.fetch_contacts(access_token, org, raise_lost=True)
+    except sync.AccessLost:
+        raise Refused(ACCESS_LOST, 409, RECONNECT) from None
     if contacts is None:
         raise Refused(CONTACTS_UNANSWERED, 502)
     with transaction.atomic():

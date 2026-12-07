@@ -45,7 +45,7 @@ NO_EDIT = "You don't have permission to connect this company to Xero."
 def _token(entity_id):
     token = resolve_entity_access_token(entity_id)
     if token is None:
-        raise matching.Refused(matching.NO_TOKEN)
+        raise matching.Refused(matching.NO_TOKEN, 409, matching.RECONNECT)
     return token
 
 
@@ -78,7 +78,7 @@ def company_xero_matching(request: HttpRequest) -> HttpResponse:
             return respond(request, matching.pick(entity_id, account_id, xero_account_id and _uuid(xero_account_id),
                                                   user.id))
         except matching.Refused as refusal:
-            return refuse(request, refusal.message, refusal.status)
+            return refuse(request, refusal.message, refusal.status, refusal.code)
     if request.method not in ("GET", "OPTIONS"):
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_VIEW, NO_VIEW)
@@ -99,7 +99,7 @@ def company_xero_matching_refresh(request: HttpRequest) -> HttpResponse:
         access_token, _org = _token(entity_id)
         return respond(request, matching.refresh(entity_id, access_token, throttle=_body(request).get("throttle") is True))
     except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status)
+        return refuse(request, refusal.message, refusal.status, refusal.code)
     except MirrorFailed:
         return refuse(request, "Xero didn't send your accounts just now. Try Refresh again in a moment.", 502)
 
@@ -114,7 +114,7 @@ def company_xero_matching_finish(request: HttpRequest) -> HttpResponse:
     try:
         matching.finish(entity_id, user.id)
     except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status)
+        return refuse(request, refusal.message, refusal.status, refusal.code)
     from hub.xero_oauth import start_background_sync
 
     if not changing:
@@ -154,7 +154,7 @@ def company_xero_matching_contacts(request: HttpRequest) -> HttpResponse:
                 entity_id, user.id, contact_id=contact_id and _uuid(contact_id), slot=slot,
                 xero_contact_id=xero_contact_id and _uuid(xero_contact_id), new=new))
         except matching.Refused as refusal:
-            return refuse(request, refusal.message, refusal.status)
+            return refuse(request, refusal.message, refusal.status, refusal.code)
     if request.method not in ("POST", "OPTIONS"):
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE, NO_EDIT)
@@ -165,7 +165,7 @@ def company_xero_matching_contacts(request: HttpRequest) -> HttpResponse:
     try:
         return _finish_suppliers(request, user, entity_id)
     except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status)
+        return refuse(request, refusal.message, refusal.status, refusal.code)
 
 
 def _change_route(request: HttpRequest, act) -> HttpResponse:
@@ -177,7 +177,7 @@ def _change_route(request: HttpRequest, act) -> HttpResponse:
     try:
         return respond(request, act(entity_id))
     except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status)
+        return refuse(request, refusal.message, refusal.status, refusal.code)
 
 
 def company_xero_matching_change(request: HttpRequest) -> HttpResponse:
@@ -204,7 +204,7 @@ def company_xero_matching_account(request: HttpRequest) -> HttpResponse:
         try:
             return respond(request, matching.map_one(Entity.objects.get(id=entity_id), account_id, copy_id, user.id))
         except matching.Refused as refusal:
-            return refuse(request, refusal.message, refusal.status)
+            return refuse(request, refusal.message, refusal.status, refusal.code)
     if request.method not in ("GET", "OPTIONS"):
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_VIEW, NO_VIEW)
@@ -216,4 +216,4 @@ def company_xero_matching_account(request: HttpRequest) -> HttpResponse:
     try:
         return respond(request, matching.read_one(Entity.objects.get(id=entity_id), account_id))
     except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status)
+        return refuse(request, refusal.message, refusal.status, refusal.code)

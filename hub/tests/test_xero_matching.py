@@ -76,8 +76,13 @@ class FakeXero:
         self.contacts = [{"ContactID": "c-abc", "Name": "ABC Supplies", "ContactStatus": "ACTIVE"},
                          {"ContactID": "c-walkin", "Name": "Walk-in Customer", "ContactStatus": "ACTIVE"},
                          {"ContactID": "c-ada", "Name": "Ada Director", "ContactStatus": "ACTIVE"}]
+        #: an endpoint ("/Accounts", "/Contacts") Xero answers with this status instead
+        self.refuse: dict[str, int] = {}
 
     def get(self, url, headers=None, params=None, timeout=None, **_):
+        for end, status in self.refuse.items():
+            if url.endswith(end):
+                return _Resp(status, {"Title": "Forbidden" if status == 403 else "Server error"})
         if url.endswith("/Accounts"):
             return _Resp(200, {"Accounts": self.accounts})
         if url.endswith("/Contacts"):
@@ -1304,3 +1309,67 @@ def test_an_unlinked_contact_added_offline_opens_the_matching(connected, xero):
     XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee Trading", source="user",
                                    minty_changed_at=timezone.now())
     assert _reconnect(connected, xero) == "new_accounts"
+
+
+# ---- Xero refuses the organisation (production, 2026-12-03) -------------------------------------
+# A 403 means the token no longer covers the organisation (a revoked connection, a scope gone): the
+# person connects again. Any other failure is Xero being away: try again later.
+
+
+def _left_disconnected(m):
+    """Finished, then left disconnected as the old rule did - the contacts route's Try again."""
+    _match_everything(m)
+    call("post", BASE + "/finish", m["admin"], m["entity"].id)
+    XeroContactSync.objects.create(entity_id=m["entity"].id, name="ABC Supplies", source="user")
+    Entity.objects.filter(id=m["entity"].id).update(status="disconnected")
+
+
+@pytest.mark.parametrize("endpoint", ["/Accounts", "/Contacts"])
+def test_refresh_when_xero_is_away_is_a_502(minty, xero, endpoint):
+    xero.refuse[endpoint] = 500
+    resp = call("post", BASE + "/refresh", minty["admin"], minty["entity"].id)
+    if endpoint == "/Accounts":
+        assert resp.status_code == 502 and "code" not in resp.json()
+    else:  # the contacts are a bonus on Refresh: the chart still comes in
+        assert resp.status_code == 200, resp.content
+
+
+@pytest.mark.parametrize("endpoint", ["/Accounts", "/Contacts"])
+def test_refresh_when_xero_refuses_the_organisation_asks_to_connect_again(minty, xero, endpoint):
+    xero.refuse[endpoint] = 403
+    resp = call("post", BASE + "/refresh", minty["admin"], minty["entity"].id)
+    assert resp.status_code == 409
+    assert resp.json() == {"error": matching.ACCESS_LOST, "code": matching.RECONNECT}
+
+
+def test_try_again_when_xero_is_away_is_a_502(minty, xero):
+    _left_disconnected(minty)
+    xero.refuse["/Contacts"] = 500
+    resp = call("post", BASE + "/contacts", minty["admin"], minty["entity"].id)
+    assert resp.status_code == 502 and resp.json() == {"error": matching.CONTACTS_UNANSWERED}
+
+
+def test_try_again_when_xero_refuses_the_organisation_asks_to_connect_again(minty, xero):
+    """Production, 2026-12-03 (Company of Friends): Xero answered 403 on /Contacts and the person
+    was told Xero was unreachable - twice."""
+    _left_disconnected(minty)
+    xero.refuse["/Contacts"] = 403
+    resp = call("post", BASE + "/contacts", minty["admin"], minty["entity"].id)
+    assert resp.status_code == 409
+    assert resp.json() == {"error": matching.ACCESS_LOST, "code": matching.RECONNECT}
+    assert Entity.objects.get(id=minty["entity"].id).status == "disconnected", "nothing changed"
+
+
+def test_no_xero_token_asks_to_connect_again_too(minty, xero, monkeypatch):
+    monkeypatch.setattr(xero_matching, "resolve_entity_access_token", lambda entity_id: None)
+    resp = call("post", BASE + "/refresh", minty["admin"], minty["entity"].id)
+    assert resp.status_code == 409
+    assert resp.json() == {"error": matching.NO_TOKEN, "code": matching.RECONNECT}
+
+
+def test_the_connect_and_sync_reads_still_answer_none_on_a_403(xero):
+    """Only matching asks for the refusal: the connect's mirror and the syncs keep treating any
+    failed read as nothing read."""
+    xero.refuse["/Accounts"] = xero.refuse["/Contacts"] = 403
+    assert sync.fetch_active_accounts("tok", ORG) is None
+    assert sync.fetch_contacts("tok", ORG) is None

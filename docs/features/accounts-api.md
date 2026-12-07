@@ -496,6 +496,12 @@ pointing at nothing.
   - `POST .../refresh`: Xero's accounts and contacts again. `{"throttle": true}` (the page opening) skips
     Xero when the chart was read under `SETTINGS_READ_EVERY`; the GET adds `can_edit`.
   - `POST .../finish` and `POST .../contacts`.
+  - **Xero refusing the organisation (production, 2026-12-03):** a 403 from Xero on Refresh or on the
+    contacts route's Try again means the token no longer covers the organisation (a revoked connection,
+    a scope gone): 409 `matching.ACCESS_LOST` with `code: "xero_reconnect"` (`sync.fetch_*`'s
+    `raise_lost` → `sync.AccessLost`), and so is no Xero token at all (`NO_TOKEN`). Any other failure
+    stays 502 "didn't send ... just now". Only matching asks for the 403: the connect's mirror and the
+    syncs still read it as nothing read.
 - **Every account needs its own Xero account** (the user, 2026-11-24):
   - Used or not, every account needs a match, so nothing is archived at Finish.
   - Accounts are never merged, so two can't share a Xero account (`account_match_draft`'s

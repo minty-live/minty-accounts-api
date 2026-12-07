@@ -88,9 +88,10 @@ def respond(request: HttpRequest, payload, status: int = 200) -> HttpResponse:
     return cors(request, flask_json(payload, status))
 
 
-def refuse(request: HttpRequest, error: str, status: int) -> HttpResponse:
-    """A sentence minty-web shows as it stands (``unauthorized`` makes it fetch a fresh token)."""
-    return respond(request, {"error": error}, status)
+def refuse(request: HttpRequest, error: str, status: int, code: str | None = None) -> HttpResponse:
+    """A sentence minty-web shows as it stands (``unauthorized`` makes it fetch a fresh token); ``code``
+    when the page acts on it (``xero_reconnect``: it offers Connect to Xero)."""
+    return respond(request, {"error": error, **({"code": code} if code else {})}, status)
 
 
 #: The house sentence for a crash (minty-web's ``HOUSE_FALLBACK``).

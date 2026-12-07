@@ -88,6 +88,18 @@ COA_INCLUDED_TYPES = frozenset({"DIRECTCOSTS", "EXPENSE", "OVERHEADS", "PREPAYME
 BILL_COA_INCLUDED_TYPES = frozenset({"DIRECTCOSTS", "EXPENSE", "FIXED", "OVERHEADS", "PREPAYMENT"})
 
 
+class AccessLost(Exception):
+    """Xero answered 403: the token no longer covers the organisation (a revoked connection, a scope
+    gone) - the person connects again; trying later won't help. Raised only for a caller that asks
+    (``raise_lost``); the others read it as nothing read."""
+
+
+def _lost(response, what: str, org, raise_lost: bool) -> None:
+    if raise_lost and response.status_code == 403:
+        logger.warning("xero sync: Xero refused %s for org %s (403): the connection no longer covers it", what, org)
+        raise AccessLost(org)
+
+
 def _headers(access_token: str, org) -> dict[str, str]:
     return {"Authorization": f"Bearer {access_token}", "Xero-Tenant-Id": str(org), "Accept": "application/json"}
 
@@ -96,14 +108,16 @@ def _trunc(value, length: int):
     return str(value)[:length] if value else value
 
 
-def fetch_active_accounts(access_token: str, org) -> list[dict] | None:
-    """Xero's ACTIVE accounts; None when Xero could not be asked or refused (logged)."""
+def fetch_active_accounts(access_token: str, org, *, raise_lost: bool = False) -> list[dict] | None:
+    """Xero's ACTIVE accounts; None when Xero could not be asked or refused (logged) - ``AccessLost``
+    instead for a 403 when ``raise_lost``."""
     try:
         response = requests.get(f"{settings.XERO_API_BASE_URL}/Accounts", headers=_headers(access_token, org),
                                 params={"where": 'Status=="ACTIVE"'}, timeout=TIMEOUT)
     except requests.RequestException as exc:
         logger.error("xero sync: accounts unreachable for org %s: %s", org, exc)
         return None
+    _lost(response, "the accounts", org, raise_lost)
     if response.status_code != 200:
         logger.error("xero sync: accounts answered %s for org %s: %s", response.status_code, org,
                      (response.text or "")[:300])
@@ -115,8 +129,9 @@ def fetch_active_accounts(access_token: str, org) -> list[dict] | None:
         return None
 
 
-def fetch_contacts(access_token: str, org) -> list[dict] | None:
-    """Every contact, page by page; None when any page failed (a part list would read as removals)."""
+def fetch_contacts(access_token: str, org, *, raise_lost: bool = False) -> list[dict] | None:
+    """Every contact, page by page; None when any page failed (a part list would read as removals) -
+    ``AccessLost`` instead for a 403 when ``raise_lost``."""
     contacts: list[dict] = []
     page = 1
     while True:
@@ -127,6 +142,7 @@ def fetch_contacts(access_token: str, org) -> list[dict] | None:
         except requests.RequestException as exc:
             logger.error("xero sync: contacts page %s unreachable for org %s: %s", page, org, exc)
             return None
+        _lost(response, "the contacts", org, raise_lost)
         if response.status_code != 200:
             logger.error("xero sync: contacts page %s answered %s for org %s; %s gathered so far discarded",
                          page, response.status_code, org, len(contacts))
