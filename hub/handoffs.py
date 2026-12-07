@@ -170,6 +170,15 @@ def _code_refused(request: HttpRequest, status: int) -> HttpResponse:
     return response
 
 
+def _sender(request: HttpRequest) -> str:
+    """``Hand-off code from <host>``: the page's host (its ``Origin``), for the log only - never
+    trusted - so a refused code says which app sent it (production, 2026-12-03/04: two expired codes
+    at 09:04 every morning, sender unknown)."""
+    origin = request.headers.get("Origin") or ""
+    host = urlsplit(origin).netloc[:100] if origin else ""
+    return f"Hand-off code from {host or ('no Origin' if not origin else 'an unreadable Origin')}"
+
+
 def redeem_code(request: HttpRequest) -> HttpResponse:
     """``POST /api/handoff/redeem`` ``{"code"}``: the parked token, once, to the origin it was
     handed to - ``{"token"}``. Used, lapsed or forged: 400; another origin: 403 (and the code is
@@ -184,9 +193,9 @@ def redeem_code(request: HttpRequest) -> HttpResponse:
         body = None
     code = body.get("code") if isinstance(body, dict) else None
     if not isinstance(code, str) or not code or len(code) > CODE_MAX_LENGTH:
-        logger.warning("Hand-off code: missing or malformed")
+        logger.warning("%s: missing or malformed", _sender(request))
         return _code_refused(request, 400)
-    data = parked.redeem(code, salt=HANDOFF_CODE_SALT, max_age=CODE_MAX_AGE, what="Hand-off code")
+    data = parked.redeem(code, salt=HANDOFF_CODE_SALT, max_age=CODE_MAX_AGE, what=_sender(request))
     if data is None:
         return _code_refused(request, 400)
     origin = (request.headers.get("Origin") or "").rstrip("/")

@@ -470,6 +470,8 @@ minty-onboarding-api; a mismatch 401s every call). `hub/handoffs.py`, with Flask
   Neither code nor token is logged. Each refusal logs one line and no Django "Bad Request:"
   (2026-12-01): a used or run-out code at INFO (`hub/parked.py` - a page left open on its
   `?code=` and reloaded is ordinary), a forged or malformed one and another origin at WARNING.
+  Each line starts `Hand-off code from <host>` - the page's `Origin` host, for the log only, or `no Origin`
+  (2026-12-07: the 09:04 morning refusals could not say which app sent them).
   Since `@minty/shared` v0.43 the landing takes the code out of the address at once and goes
   back through the hand-off by itself after a 400, once a minute per tab.
   Flask's `/entity/<co>/billing-relogin` was not moved (no caller).

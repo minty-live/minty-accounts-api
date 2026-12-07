@@ -436,6 +436,29 @@ def _redeem_lines(caplog):
             or (r.name == "minty-accounts-api" and "/api/handoff/redeem" not in r.getMessage())]
 
 
+def _host(url):
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).netloc
+
+
+def test_a_refused_code_names_the_app_that_sent_it(db, caplog, monkeypatch):
+    """Production, 2026-12-03/04: two expired codes 2 ms apart every morning at 09:04, and the log
+    could not say which app sent them. Each refusal names the page's host (the Origin, for the log
+    only - never trusted); no Origin says so."""
+    stale = handoffs.park_token("t", PAY)
+    monkeypatch.setattr(handoffs, "CODE_MAX_AGE", -1)
+    with caplog.at_level("INFO"):
+        assert redeem(stale, PETTY).status_code == 400
+        assert redeem(stale, None).status_code == 400
+        assert redeem(None, ONB).status_code == 400  # no code at all
+    assert _redeem_lines(caplog) == [
+        ("minty-accounts-api", "INFO", f"Hand-off code from {_host(PETTY)}: expired (older than -1s)"),
+        ("minty-accounts-api", "INFO", "Hand-off code from no Origin: expired (older than -1s)"),
+        ("minty-accounts-api", "WARNING", f"Hand-off code from {_host(ONB)}: missing or malformed"),
+    ]
+
+
 def test_a_used_or_run_out_code_is_one_info_line_and_no_bad_request_warning(db, caplog, monkeypatch):
     """Production, 2026-11-27: a page left open on its ``?code=`` reloads it - ordinary, not a fault."""
     code = handoffs.park_token("t", PAY)
@@ -443,19 +466,19 @@ def test_a_used_or_run_out_code_is_one_info_line_and_no_bad_request_warning(db, 
     caplog.clear()
     with caplog.at_level("INFO"):
         assert redeem(code).status_code == 400
-    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", "Hand-off code: already used or lapsed")]
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", f"Hand-off code from {_host(PAY)}: already used or lapsed")]
     stale = handoffs.park_token("t", PAY)
     monkeypatch.setattr(handoffs, "CODE_MAX_AGE", -1)
     caplog.clear()
     with caplog.at_level("INFO"):
         assert redeem(stale).status_code == 400
-    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", "Hand-off code: expired (older than -1s)")]
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "INFO", f"Hand-off code from {_host(PAY)}: expired (older than -1s)")]
 
 
 def test_a_forged_code_or_another_origin_stays_a_warning_without_djangos_line(db, caplog):
     with caplog.at_level("INFO"):
         assert redeem("forged").status_code == 400
-    assert _redeem_lines(caplog) == [("minty-accounts-api", "WARNING", "Hand-off code: bad signature")]
+    assert _redeem_lines(caplog) == [("minty-accounts-api", "WARNING", f"Hand-off code from {_host(PAY)}: bad signature")]
     caplog.clear()
     with caplog.at_level("INFO"):
         assert redeem(handoffs.park_token("t", PAY), HUB).status_code == 403
