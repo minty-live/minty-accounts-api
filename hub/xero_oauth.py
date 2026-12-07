@@ -678,7 +678,11 @@ def _reconnect(request: HttpRequest, code, error, entity_id: str, state_initiato
         flash(request, "I need to know which entity to reconnect.", "danger")
         return _to_list()
     if error:
-        logger.error("Error in xero auth %s", error)
+        if error == "access_denied":
+            # Cancel on Xero's consent screen: the person's choice, not a fault (production, 2026-12-03).
+            logger.info("Entity Reconnect: declined on Xero's screen for entity %s", entity_id)
+        else:
+            logger.error("Error in xero auth %s", error)
         flash(request, "Xero didn't approve that, so this entity is still disconnected. Mind trying again and "
                        "allowing access?", "danger")
         return _settings_tab(entity_id)

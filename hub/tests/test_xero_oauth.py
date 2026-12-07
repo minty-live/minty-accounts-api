@@ -1069,6 +1069,23 @@ def test_a_reconnect_with_the_wrong_xero_login_or_declined(shop, xero):
     assert fresh(entity).xero_org_id is None
 
 
+def test_declining_on_xeros_screen_is_an_info_line_not_an_error(shop, xero, caplog):
+    """Production, 2026-12-03: pressing Cancel on Xero's consent screen was ``ERROR Error in xero auth
+    access_denied`` - the person's choice, not a fault. Any other error Xero sends stays an ERROR."""
+    entity = shop["entity"]
+    client = signed_in(shop["owner"])
+    with caplog.at_level("INFO"):
+        callback(client, reconnect_flow(client, entity), error="access_denied")
+    lines = [(r.levelname, r.getMessage()) for r in caplog.records if "xero auth" in r.getMessage().lower()
+             or "declined" in r.getMessage()]
+    assert lines and all(level == "INFO" for level, _ in lines), lines
+    caplog.clear()
+    client = signed_in(shop["owner"])
+    with caplog.at_level("INFO"):
+        callback(client, reconnect_flow(client, entity), error="server_error")
+    assert any(r.levelname == "ERROR" and "server_error" in r.getMessage() for r in caplog.records)
+
+
 def test_a_reconnect_that_does_not_know_its_company(shop, xero):
     client = signed_in(shop["owner"])
     state = state_of(client.get("/xero_auth"))  # a nonce for this session...

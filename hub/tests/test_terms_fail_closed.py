@@ -174,3 +174,24 @@ def test_a_broken_check_tells_the_touch_they_are_owed(db, monkeypatch):
 
 def test_the_refusal_is_the_shared_one():
     assert tokens.terms_owed_body() == REFUSED
+
+
+def _django_lines(caplog):
+    return [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "django.request"]
+
+
+def test_a_terms_refusal_is_not_logged_again_as_a_django_warning(db, caplog):
+    """Production, 2026-12-02: each Terms-owed 403 also wrote Django's ``WARNING Forbidden: /api/me/...``
+    (no trace, no user) beside the access line and ``hub call refused: the Terms are owed``."""
+    me = owing()
+    with caplog.at_level("INFO"):
+        assert bearer(me, "/api/me/profile").status_code == 403
+    assert _django_lines(caplog) == []
+    assert any(r.getMessage() == "hub call refused: the Terms are owed" for r in caplog.records)
+
+
+def test_a_call_with_no_valid_sign_in_is_not_logged_again_as_a_django_warning(db, caplog):
+    """Production, 2026-12-02: an ended sign-in's 401 also wrote ``WARNING Unauthorized: /api/me/profile``."""
+    with caplog.at_level("INFO"):
+        assert Client().get("/api/me/profile").status_code == 401
+    assert _django_lines(caplog) == []

@@ -209,6 +209,13 @@ def test_an_entity_id_that_is_not_a_uuid_answers_reconnect_required(db):
     assert internal_token("not-a-uuid").status_code == 409
 
 
+def test_reconnect_required_is_not_logged_again_as_a_django_conflict_warning(db, caplog):
+    """Production, 2026-12-03: every 409 here also wrote Django's ``WARNING Conflict:`` beside our INFO line."""
+    with caplog.at_level("INFO"):
+        assert internal_token(make_entity(connected_by=make_user()).id).status_code == 409
+    assert [r for r in caplog.records if r.name == "django.request"] == []
+
+
 def test_only_post(connected):
     assert Client().get(URL).status_code == 405
 

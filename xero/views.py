@@ -22,6 +22,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, JsonR
 from minty_shared import logctx, tokens
 
 from core.flask_json import flask_json
+from core.logged import logged
 from xero.services.sync import read_recently, sync_company
 from xero.services.tokens import resolve_entity_access_token
 
@@ -74,8 +75,8 @@ def internal_xero_access_token(request: HttpRequest) -> HttpResponse:
         # Not a server error: the connection needs a person to reconnect, or a concurrent refresh
         # is still in flight. Callers show a reconnect prompt rather than send Xero a dead token.
         logger.info("internal xero token: no usable token for entity %s", raw_entity_id)
-        return flask_json({"status": "reconnect_required",
-                           "message": "No valid Xero token for this entity"}, 409)
+        return logged(flask_json({"status": "reconnect_required",
+                                  "message": "No valid Xero token for this entity"}, 409))
     access_token, xero_org_id = result
     logger.info("internal xero token: issued for entity %s", raw_entity_id)
     return flask_json({"access_token": access_token, "xero_org_id": xero_org_id}, 200)
@@ -105,10 +106,12 @@ def internal_xero_sync(request: HttpRequest) -> HttpResponse:
         entity_id = uuid.UUID(str(claims["entity_id"]))
     except ValueError:
         logger.error("internal xero sync: entity_id %r is not a uuid", claims["entity_id"])
-        return JsonResponse({"error": "Xero needs to be connected again.", "reconnect": True}, status=409)
+        return logged(JsonResponse({"error": "Xero needs to be connected again.", "reconnect": True}, status=409))
     token = resolve_entity_access_token(entity_id)
     if not token:
-        return JsonResponse({"error": "Xero needs to be connected again.", "reconnect": True}, status=409)
+        # A disconnected company is a designed state (Minty-only): one INFO line, no Django WARNING.
+        logger.info("internal xero sync: no usable Xero token for company %s; reconnect required", entity_id)
+        return logged(JsonResponse({"error": "Xero needs to be connected again.", "reconnect": True}, status=409))
     if _wants_throttle(request) and read_recently(entity_id):
         logger.info("internal xero sync: company %s read under 2 minutes ago; skipped", entity_id)
         return JsonResponse({"accounts": None, "contacts": None, "skipped": True})

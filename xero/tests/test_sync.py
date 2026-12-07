@@ -317,6 +317,15 @@ def test_the_route_refuses_a_token_for_another_route_and_a_company_with_no_conne
     assert xero.asked == []
 
 
+def test_a_company_with_no_connection_is_one_info_line_not_a_django_conflict_warning(db, xero, caplog):
+    """Production, 2026-12-03: a disconnected company (a designed state) answered 409 plus Django's
+    ``WARNING Conflict:`` on every Payment Request contact load."""
+    with caplog.at_level("INFO"):
+        assert _post(make_entity().id).status_code == 409
+    assert [r for r in caplog.records if r.name == "django.request"] == []
+    assert any("no usable Xero token" in r.getMessage() and r.levelname == "INFO" for r in caplog.records)
+
+
 # ---- the Xero copies and the links (Xero optional, EXPAND, 2026-11-10) -------------------------
 
 

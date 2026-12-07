@@ -193,6 +193,12 @@ Flask's bearer and public routes, moved with their paths, answers (Flask's `json
 **The hub's door** (`hub/transport.py`):
 - Any valid Minty token passes (HS256, 60 s skew, no scope check); the person must exist and be
   approved, else 401 `{"error": "unauthorized"}`.
+- **Expected refusals are logged once** (`core/logged.py`, production 2026-12-02): the hub's 401 (no or
+  ended sign-in) and Terms-owed 403, onboarding's door, and the internal Xero token and sync routes'
+  409 (a company with no usable token - a disconnected one is a designed state) keep the access line
+  and our INFO line where it says why, and Django adds no `WARNING Unauthorized/Forbidden/Conflict:`.
+  Cancel on Xero's consent screen during a reconnect (`error=access_denied`) is INFO; any other error
+  Xero sends stays an ERROR.
 - CORS answers minty-web, the payments app, Petty Cash, their preview sets and
   `EXTRA_FRONTEND_ORIGINS`. Refusals carry the headers too.
 - A crash in an `/api/me/` route (`HubErrorMiddleware`) is logged with its traceback and answers 500

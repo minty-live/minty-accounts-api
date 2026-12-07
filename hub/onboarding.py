@@ -32,6 +32,7 @@ from minty_db.models import Entity, EntityFunction, EntityFunctionMap, Invitatio
 from minty_shared import tokens
 
 from core.flask_json import flask_json
+from core.logged import logged
 from hub import invitations
 from hub.company import held_elsewhere_sentence
 from hub.policy import Permission, can_manage_role_assignment_for_entity, has_permission
@@ -63,9 +64,9 @@ def _door(request: HttpRequest, methods: tuple[str, ...]):
         return _respond(request, {"error": "Method not allowed"}, 405), None
     user_id = bearer_user_id(request)
     if not user_id:
-        return _respond(request, {"error": "Unauthorized", **tokens.unauthorized_reason(request)}, 401), None
+        return logged(_respond(request, {"error": "Unauthorized", **tokens.unauthorized_reason(request)}, 401)), None
     if terms_refused(request, user_id):
-        return _respond(request, tokens.terms_owed_body(), 403), None
+        return logged(_respond(request, tokens.terms_owed_body(), 403)), None
     return None, user_id
 
 

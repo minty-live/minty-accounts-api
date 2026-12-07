@@ -44,6 +44,7 @@ from minty_db.models import User
 from minty_shared import logctx, tokens
 
 from core.flask_json import flask_json
+from core.logged import logged
 from hub import session_store
 
 #: Everything the hub's routes answer between them (a preflight for any other is refused).
@@ -201,9 +202,9 @@ def guard(request: HttpRequest) -> tuple[HttpResponse | None, User | None]:
     user_id = bearer_user_id(request)
     user = User.objects.filter(id=user_id).first() if user_id and _is_uuid(user_id) else None
     if user is None or not user.approved:
-        return respond(request, {"error": "unauthorized", **tokens.unauthorized_reason(request)}, 401), None
+        return logged(respond(request, {"error": "unauthorized", **tokens.unauthorized_reason(request)}, 401)), None
     if terms_refused(request, user.id):
-        return respond(request, tokens.terms_owed_body(), 403), None
+        return logged(respond(request, tokens.terms_owed_body(), 403)), None
     return None, user
 
 
