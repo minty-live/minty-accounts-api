@@ -268,6 +268,9 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   - A failed first send keeps the invitation and answers `email_sent: false`.
 - **A role change or a removal** passes Flask's guards, in Flask's order:
   - the payer can't be removed, or demoted out of admin;
+  - nor can the subscriber before billing is confirmed (`entities.subscriber_user_id`, the creator
+    or whoever it was handed to; 2026-12-08), read from this service's own database, so a trial
+    company never names a subscriber who is no longer its admin;
   - a company never loses its only admin (deactivated accounts don't count);
   - nobody being offered the subscription handover can be changed.
   

@@ -11,7 +11,7 @@ Every route is the hub's door (``guard``) plus ``?entity=`` (the person must see
   (``hub/invitations.py``), never for a role above the person's own.
 - ``PATCH`` / ``DELETE /api/me/company/users/<id>``: a role change or a removal, after Flask's
   guards: may you touch this person, then the payer (refused while they pay: removal, or a demotion
-  out of admin), the last admin, and a handover offered to them. The payer guards fail CLOSED - when
+  out of admin), the subscriber before billing is confirmed (the same two refusals), the last admin, and a handover offered to them. The payer guards fail CLOSED - when
   minty-subscription-api can't answer, the change is refused (503) - while the handover guard fails
   OPEN, as Flask documents it (accept re-checks everything).
 - ``GET`` / ``PATCH /api/me/company/integration``: the name, country, currency and Xero state. The
@@ -257,6 +257,14 @@ def _not_payer(member_id: str, entity_id: str) -> None:
                       "Move the subscription to someone else first.", 409)
 
 
+def _not_subscriber(member_id: str, entity_id: str, action: str) -> None:
+    """Who holds the subscription before billing is confirmed - ``entities.subscriber_user_id``, the
+    creator or whoever it was handed to - stays an admin of the company until they hand it over (the
+    payer guards cover it once billing is confirmed; subscription-api keeps the two the same)."""
+    if Entity.objects.filter(id=entity_id, subscriber_user_id=member_id).exists():
+        raise Refusal(f"I can't {action}. Hand the subscription to another admin first.", 409)
+
+
 def _not_pending_subscriber(member_id: str, entity_id: str) -> None:
     """A handover offered to them: open when unknown (Flask's documented choice)."""
     try:
@@ -293,6 +301,7 @@ def _role_change_allowed(current: str, new: str, member_id: str, entity_id: str)
     if payer and payer == member_id:
         raise Refusal("I can't take admin away from the person who pays for this company. "
                       "Move the subscription to someone else first.", 409)
+    _not_subscriber(member_id, entity_id, "take admin away from this company's subscriber")
     _not_last_admin(current, member_id, entity_id, "demote")
 
 
@@ -315,6 +324,7 @@ def company_member(request: HttpRequest, member_id: str) -> HttpResponse:
         if removing:
             _may_touch(user, current, entity_id)
             _not_payer(member_id, entity_id)
+            _not_subscriber(member_id, entity_id, "remove this company's subscriber")
             _not_last_admin(current, member_id, entity_id, "remove")
             _not_pending_subscriber(member_id, entity_id)
             UserEntity.objects.filter(user_id=member_id, entity_id=entity_id).delete()

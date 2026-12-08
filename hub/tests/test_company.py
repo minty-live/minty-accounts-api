@@ -218,6 +218,27 @@ def test_the_payer_guards_fail_closed_when_the_subscription_api_cannot_answer(sh
     assert UserEntity.objects.get(user_id=second.id).role == "admin"
 
 
+def test_the_subscriber_keeps_admin_and_the_company_before_billing_is_confirmed(shop, facts):
+    """A trial has no payer, but entities.subscriber_user_id still names who holds the subscription
+    (its creator, or whoever it was handed to): they must stay an admin of it until they hand it over."""
+    entity = shop["entity"]
+    second = member(entity, "second@test.com", "admin")
+    Entity.objects.filter(id=entity.id).update(subscriber_user_id=second.id)
+    assert facts["value"]["payer"] is None
+    demotion = call("patch", f"/api/me/company/users/{second.id}", shop["admin"], entity.id, {"role": "cashier"})
+    assert demotion.status_code == 409 and demotion.json()["error"].startswith("I can't take admin away from")
+    removal = call("delete", f"/api/me/company/users/{second.id}", shop["admin"], entity.id)
+    assert removal.status_code == 409 and removal.json()["error"].startswith("I can't remove this company's subscriber")
+    assert UserEntity.objects.get(user_id=second.id, entity_id=entity.id).role == "admin"
+    # themselves too: the subscriber hands it over first
+    for method, body in (("delete", None), ("patch", {"role": "accountant"})):
+        assert call(method, f"/api/me/company/users/{second.id}", second, entity.id, body).status_code == 409
+    # once it is handed to someone else, the old subscriber is an ordinary admin
+    Entity.objects.filter(id=entity.id).update(subscriber_user_id=shop["admin"].id)
+    assert call("patch", f"/api/me/company/users/{second.id}", shop["admin"], entity.id,
+                {"role": "accountant"}).status_code == 200
+
+
 def test_a_change_below_admin_never_asks_the_subscription_api(shop, facts):
     facts["value"] = None
     resp = call("patch", f"/api/me/company/users/{shop['cashier'].id}", shop["admin"], shop["entity"].id,
