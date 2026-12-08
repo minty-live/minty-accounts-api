@@ -18,6 +18,7 @@ from minty_db.models import (
     EntityFunction,
     EntityFunctionMap,
     EntityModuleSubscription,
+    EntityView,
     User,
     UserEntity,
 )
@@ -259,6 +260,32 @@ def test_both_modules_open_minty_webs_module_choice(shop):
     query = landing(login(Client(), shop["owner"]).get(f"/entity/{ref(shop['entity'])}/modules"), HUB)
     assert query["next"] == [f"/entity/{str(shop['entity'].id)[:8]}/vine-café-central"]
     assert Entity.objects.get(id=shop["entity"].id).last_accessed_by_user_id == shop["owner"].id
+
+
+def test_opening_a_company_records_the_persons_own_last_view(shop):
+    """Select Company's "Last viewed" (owner, 2026-12-08): one row per person and company, moved by
+    each visit - a superuser's too, where they hold no membership - and none for a refused visit."""
+    shop["modules"]("PETTY_CASH", "PAYMENT_REQUEST")
+    path = f"/entity/{ref(shop['entity'])}/modules"
+    owner = login(Client(), shop["owner"])
+    owner.get(path)
+    first = EntityView.objects.get(user_id=shop["owner"].id, entity_id=shop["entity"].id).viewed_at
+    owner.get(path)
+    views = EntityView.objects.filter(user_id=shop["owner"].id, entity_id=shop["entity"].id)
+    assert views.count() == 1 and views.get().viewed_at >= first
+
+    login(Client(), shop["stranger"]).get(path)  # refused: no access
+    assert not EntityView.objects.filter(user_id=shop["stranger"].id).exists()
+
+    User.objects.filter(id=shop["stranger"].id).update(system_role="superadmin")
+    login(Client(), User.objects.get(id=shop["stranger"].id)).get(path)
+    assert EntityView.objects.filter(user_id=shop["stranger"].id, entity_id=shop["entity"].id).exists()
+
+
+def test_opening_a_setup_in_progress_counts_as_a_view(shop):
+    setting_up(shop)
+    login(Client(), shop["owner"]).get(f"/entity/{ref(shop['entity'])}/modules")
+    assert EntityView.objects.filter(user_id=shop["owner"].id, entity_id=shop["entity"].id).exists()
 
 
 def test_one_module_goes_straight_in(shop):

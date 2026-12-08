@@ -15,6 +15,7 @@ from minty_db.models import (
     EntityFunction,
     EntityFunctionMap,
     EntityModuleSubscription,
+    EntityView,
     User,
     UserEntity,
 )
@@ -86,13 +87,83 @@ def test_an_entry_carries_every_field(db, catalogue, subscriptions):
     entity = company("Acme", opened=opened, by=opener, modules=("PETTY_CASH",), catalogue=catalogue, member=me,
                      role="cashier")
 
+    Entity.objects.filter(id=entity.id).update(created_at=datetime(2026, 1, 2, 3, 4, tzinfo=UTC))
+    EntityView.objects.create(user_id=me.id, entity_id=entity.id, viewed_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC))
+
     entry, = get(me).json()["entities"]
 
     assert entry == {"id": str(entity.id), "name": "Acme", "status": "connected", "modules": ["PETTY_CASH"],
                      "trial_modules": [], "trial_module_names": [], "last_accessed_at": "2026-11-05T16:30:00+00:00",
                      "last_accessed_by": "Olive Owner", "role": "cashier", "trial_ends_on": None,
                      "payment_failed": False, "archived_at": None, "xero_org_name": None,
-                     "can_set_up": True, "setup_contact": None}
+                     "can_set_up": True, "setup_contact": None,
+                     "created_at": "2026-01-02T03:04:00+00:00", "last_viewed_at": "2026-12-01T09:00:00+00:00",
+                     "can_manage_subscription": False}
+
+
+def test_who_may_open_a_companys_subscription_is_manage_subscriptions_own_rule(db, catalogue, subscriptions):
+    """The trial countdown's link (owner, 2026-12-08) is offered where Manage subscriptions lists
+    the company (subscription-api ``portal.build_payer_subscriptions``): its payer, or an approved
+    admin or accountant of it. Not a cashier, not an unapproved member, not a superuser who holds
+    no membership, not a subscriber named before billing who is no member."""
+    me = make_user()
+    company("Admin", member=me, role="admin", catalogue=catalogue)
+    company("Accountant", member=me, role="accountant", catalogue=catalogue)
+    company("Cashier", member=me, role="cashier", catalogue=catalogue)
+    paid = company("Paid", member=me, role="cashier", catalogue=catalogue)
+    EntityModuleSubscription.objects.create(entity_id=paid.id, function_code="PETTY_CASH", phase="active",
+                                            payer_user_id=me.id)
+    pending = company("Pending", catalogue=catalogue)
+    UserEntity.objects.create(user_id=me.id, entity_id=pending.id, role="admin", approved=False)
+
+    may = {e["name"]: e["can_manage_subscription"] for e in get(me).json()["entities"]}
+
+    assert may == {"Admin": True, "Accountant": True, "Cashier": False, "Paid": True, "Pending": False}
+
+    boss = make_user("boss@test.com")
+    User.objects.filter(id=boss.id).update(system_role="superadmin")
+    named = company("Named", catalogue=catalogue)
+    Entity.objects.filter(id=named.id).update(subscriber_user_id=boss.id)
+    boss_may = {e["name"]: e["can_manage_subscription"]
+                for e in get(User.objects.get(id=boss.id)).json()["entities"]}
+    assert set(boss_may.values()) == {False}
+
+
+def test_the_list_costs_the_same_queries_however_many_companies(db, catalogue, subscriptions):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    me = make_user()
+
+    def add(n):
+        for _ in range(n):
+            entity = company(f"Co {uuid.uuid4().hex[:6]}", member=me, role="accountant", catalogue=catalogue)
+            EntityModuleSubscription.objects.create(entity_id=entity.id, function_code="PETTY_CASH",
+                                                    phase="active", payer_user_id=me.id)
+
+    add(2)
+    get(me)  # the first call's one-off reads
+    with CaptureQueriesContext(connection) as few:
+        get(me)
+    add(12)
+    with CaptureQueriesContext(connection) as many:
+        get(me)
+    assert len(many.captured_queries) == len(few.captured_queries)
+
+
+def test_last_viewed_is_the_persons_own_visit_never_anyone_elses(db, catalogue, subscriptions):
+    """Select Company's "Last viewed" sort (owner, 2026-12-08): the viewer's own visits only -
+    another person's visit, or the card's team-wide clock, leaves it null."""
+    me, other = make_user(), make_user("other@test.com")
+    mine = company("Mine", member=me, catalogue=catalogue)
+    theirs = company("Theirs", opened=datetime.now(UTC), by=other, member=me, catalogue=catalogue)
+    UserEntity.objects.create(user_id=other.id, entity_id=theirs.id, role="admin", approved=True)
+    EntityView.objects.create(user_id=me.id, entity_id=mine.id, viewed_at=datetime(2026, 12, 8, tzinfo=UTC))
+    EntityView.objects.create(user_id=other.id, entity_id=theirs.id)
+
+    viewed = {e["name"]: e["last_viewed_at"] for e in get(me).json()["entities"]}
+
+    assert viewed == {"Mine": "2026-12-08T00:00:00+00:00", "Theirs": None}
 
 
 def test_a_company_still_onboarding_opens_only_for_its_creator(db, catalogue, subscriptions):

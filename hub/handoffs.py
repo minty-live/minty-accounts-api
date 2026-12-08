@@ -39,7 +39,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import jwt
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
-from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
+from minty_db.models import Entity, EntityFunction, EntityFunctionMap, EntityView, User, UserEntity
 
 from core.flask_json import flask_json
 from hub import module_trials, parked
@@ -341,6 +341,16 @@ def report_dashboard(request: HttpRequest, entity_id) -> HttpResponse:
     return HttpResponseRedirect(f"/handoff/petty-cash-web?{urlencode({'entity_id': str(entity_id), 'next': target})}")
 
 
+def _record_view(user: User, org: Entity) -> None:
+    """This person's own last visit to the company (owner, 2026-12-08: Select Company's "Last
+    viewed" sort) - one ``entity_view`` row per person and company, moved by each visit, a setup in
+    progress and a superuser's visit included. One upsert, so two quick visits never collide."""
+    EntityView.objects.bulk_create(
+        [EntityView(user_id=user.id, entity_id=org.id, viewed_at=datetime.now(UTC))],
+        update_conflicts=True, unique_fields=["user", "entity"], update_fields=["viewed_at"],
+    )
+
+
 def module_selector(request: HttpRequest, entity_id) -> HttpResponse:
     if (moved := canonical_redirect(request, "module_selector", entity_id=entity_id)) is not None:
         return moved
@@ -352,6 +362,7 @@ def module_selector(request: HttpRequest, entity_id) -> HttpResponse:
         return _to_list(request, NOT_FOUND)
     if not is_superuser(user) and not UserEntity.objects.filter(user_id=user.id, entity_id=org.id).exists():
         return _to_list(request, NO_PERMISSION)
+    _record_view(user, org)
     if org.status == "onboarding":
         return _to_setup(request, user, org)
     Entity.objects.filter(id=org.id).update(last_accessed_at=datetime.now(UTC), last_accessed_by_user_id=user.id)

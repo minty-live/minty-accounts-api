@@ -8,7 +8,12 @@ company, entering those they hold no membership on read-only. Each entry: ``id``
 ``trial_modules`` / ``trial_module_names`` (on a free trial, among ``modules``),
 ``last_accessed_at`` (ISO, UTC), ``last_accessed_by``, ``role`` (the caller's own, or
 ``superadmin``), ``trial_ends_on`` (the earliest trial end, on the company's calendar) and
-``payment_failed``, and ``archived_at`` (ISO, UTC; ``None`` = active).
+``payment_failed``, ``archived_at`` (ISO, UTC; ``None`` = active), ``created_at`` (ISO, UTC) and
+``last_viewed_at`` - the caller's OWN last visit (``entity_view``, ISO UTC; ``None`` = never), for
+minty-web's "Last viewed" sort (owner, 2026-12-08), unlike ``last_accessed_at``, anyone's - and
+``can_manage_subscription``: whether Manage subscriptions lists the company for the caller (its
+payer, or an approved admin or accountant of it - subscription-api's ``build_payer_subscriptions``
+rule), so minty-web's trial countdown links there (owner, 2026-12-08).
 
 Archived companies (``entities.archived_at``, owner 2026-11-10) are left out for everyone but a
 superuser, who sees them all and can narrow the list with ``?archived=all|active|archived``
@@ -30,12 +35,20 @@ from django.db.models import Case, IntegerField, Value, When
 from django.db.models import F as Field
 from django.http import HttpRequest, HttpResponse
 from minty_db.enums import SystemRole
-from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, UserEntity
+from minty_db.models import (
+    Entity,
+    EntityFunction,
+    EntityFunctionMap,
+    EntityModuleSubscription,
+    EntityView,
+    User,
+    UserEntity,
+)
 
 from core import subscription_client
 from hub import module_trials
 from hub.notices import read_notices
-from hub.policy import is_superuser, may_set_up
+from hub.policy import is_superuser, may_set_up, role_at_least
 from hub.transport import guard, refuse, respond
 
 logger = logging.getLogger("minty-accounts-api")
@@ -102,6 +115,15 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
         return []
     ids = [r.id for r in rows]
     roles = dict(UserEntity.objects.filter(user_id=user.id, entity_id__in=ids).values_list("entity_id", "role"))
+    viewed = dict(EntityView.objects.filter(user_id=user.id, entity_id__in=ids).values_list("entity_id", "viewed_at"))
+    # Where Manage subscriptions lists the company for this person (subscription-api's rule): they
+    # pay for it, or they are an approved admin or accountant of it. A superuser's own list is no
+    # wider, so a company they only reach as superuser is not offered.
+    sees_subscription = {entity_id for entity_id, role in UserEntity.objects.filter(
+        user_id=user.id, entity_id__in=ids, approved=True).values_list("entity_id", "role")
+        if role_at_least(role, "accountant")}
+    sees_subscription |= set(EntityModuleSubscription.objects.filter(
+        payer_user_id=user.id, entity_id__in=ids).values_list("entity_id", flat=True))
     accessors = {u.id: u for u in User.objects.filter(id__in={r.last_accessed_by_user_id for r in rows
                                                               if r.last_accessed_by_user_id})}
     # Whom to contact about a setup the person may not open (the user, 2026-12-08): its subscriber.
@@ -122,6 +144,7 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
         role = roles.get(row.id)
         last = row.last_accessed_at.astimezone(UTC) if row.last_accessed_at else None
         gone = row.archived_at.astimezone(UTC) if row.archived_at else None
+        seen = viewed.get(row.id)
         entries.append({
             "id": str(row.id),
             "name": row.name,
@@ -145,6 +168,9 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "can_set_up": row.id not in locked_ids,
             # The subscriber's name, else their address, on a row the person may not open; else null.
             "setup_contact": _contact(subscribers.get(row.subscriber_user_id)) if row.id in locked_ids else None,
+            "created_at": row.created_at.astimezone(UTC).isoformat(),
+            "last_viewed_at": seen.astimezone(UTC).isoformat() if seen else None,
+            "can_manage_subscription": row.id in sees_subscription,
         })
     return entries
 
