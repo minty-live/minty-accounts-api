@@ -350,7 +350,7 @@ Everything that used Flask's session cookie, moved in one release (everyone sign
   sent to `/entity` (minty-web draws the panel), JSON gets 403 `terms_acceptance_required`; the way
   in and out and the acceptance flow are open; cached per session per version; fails open, loudly.
 
-**Signing in by code** (`hub/email_signin.py`, Flask's rules): 60 s codes, 60 s resend cooldown,
+**Signing in by code** (`hub/email_signin.py`, Flask's rules): 3-minute codes (2026-12-08), 60 s resend cooldown, a resend replaces the earlier code,
 5 tries then a 15-minute lock carried across resends, login mode refuses an unknown address, a
 failed send is rolled back. Codes keep werkzeug's `pbkdf2:sha256` format, so a code either side
 issued verifies on the other. Sign-up makes the account and its Terms agreement in one transaction.

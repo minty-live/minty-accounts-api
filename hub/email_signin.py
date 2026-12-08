@@ -1,11 +1,12 @@
 """Signing in with an emailed code - Flask's ``blueprints/auth/routes/email_auth.py`` and
 ``services/email_auth.py`` (Phase 6 of the Flask retirement, 2026-11-06).
 
-1. ``POST /auth/email/request-code`` ``{email, mode?, invite?}``: a 6-digit code, valid 60 s, with a
-   60 s resend cooldown. Failed tries carry across resends; at 5 the address is locked for 15
-   minutes. In login mode an unknown address is refused (404, ``action: "signup"``: the page asks
-   and Continue opens the sign-up) before a code goes out. A code whose email fails to send is
-   rolled back (400) so the person can retry at once.
+1. ``POST /auth/email/request-code`` ``{email, mode?, invite?}``: a 6-digit code, valid 3
+   minutes, with a 60 s resend cooldown; a new code replaces the earlier one at once. Failed tries
+   carry across resends; at 5 the address is locked for 15 minutes. In login mode an unknown
+   address is refused (404, ``action: "signup"``: the page asks and Continue opens the sign-up)
+   before a code goes out. A code whose email fails to send is rolled back (400) so the person can
+   retry at once.
 2. ``POST /auth/email/verify-code`` ``{email, code, invite?, first_name?, last_name?, next?,
    terms_accepted?, terms_version?}``: signs an existing person in, or makes the account for a new
    address that came with a name (with its Terms agreement in the same transaction). The answer
@@ -53,7 +54,7 @@ from hub.terms import MARKETING_SIGNUP, record_consent, record_marketing
 
 logger = logging.getLogger("minty-accounts-api")
 
-OTP_EXPIRY_SECONDS = 60
+OTP_EXPIRY_SECONDS = 180
 MAX_OTP_ATTEMPTS = 5
 RESEND_COOLDOWN_SECONDS = 60
 LOCKOUT_MINUTES = 15
@@ -203,7 +204,7 @@ def _code_email_html(code: str) -> str:
         <h1 class="d-title" style="color:#16202e;font-size:20px;margin:0 0 8px;">Your sign-in code</h1>
         <p class="d-text" style="color:#6b7380;font-size:14px;margin:0 0 24px;">Enter this code to continue to Minty.</p>
         <div class="d-link" style="font-size:34px;font-weight:700;letter-spacing:8px;color:#2e9b9b;">{code}</div>
-        <p class="d-mute" style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS} seconds. If you didn't request it, you can ignore this email.</p>
+        <p class="d-mute" style="color:#8b93a0;font-size:12px;margin:24px 0 0;">This code expires in {OTP_EXPIRY_SECONDS // 60} minutes. If you didn't request it, you can ignore this email.</p>
       </td></tr>
     </table>
   </td></tr></table>

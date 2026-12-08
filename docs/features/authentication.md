@@ -56,7 +56,10 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    2026-11-27; never the address. Since 2026-11-26 the sign-in page asks, and Continue opens
    `/signup` with the address filled in - names, Terms, a new code, then the account), by the same rule verify signs
    in by (`resolve_user_by_email`: `user.email` or `user.xero_email`; a `username` alone does
-   not count). A 6-digit code, valid **60 s**, resend cooldown 60 s. Failed tries carry across
+   not count). A 6-digit code, valid **3 minutes** (the user, 2026-12-08; it was 60 s and
+   people missed it), resend cooldown 60 s; a resend deletes the earlier code at once, so only the
+   newest one signs in (an older one answers "Invalid code." and counts as a try), and the sign-in
+   page's 3-minute countdown starts again. Failed tries carry across
    resends (`email_otp.attempts`); at 5 the address is locked for **15 minutes** (429), anchored
    to the row's `created_at`. A code whose email fails to send is rolled back and the request
    answers 400, so the person can retry at once. Codes are stored in werkzeug's `pbkdf2:sha256`

@@ -211,6 +211,31 @@ def test_an_expired_or_used_code_is_refused(db):
     assert verify(client, "owner@test.com", code).json()["message"] == "This code has expired. Please request a new one."
 
 
+def test_a_code_lives_three_minutes_and_says_so(db):
+    make_user()
+    client = Client()
+    ask(client, "owner@test.com")
+    otp = EmailOtp.objects.get(email="owner@test.com")
+    assert otp.expires_at - otp.created_at == pytest.approx(timedelta(minutes=3), abs=timedelta(seconds=2))
+    assert "This code expires in 3 minutes." in mail.outbox[-1].body
+    EmailOtp.objects.update(expires_at=datetime.now(UTC) + timedelta(seconds=1))  # its last second
+    assert verify(client, "owner@test.com").status_code == 200
+
+
+def test_a_resend_replaces_the_earlier_code_at_once(db):
+    make_user()
+    client = Client()
+    ask(client, "owner@test.com")
+    older = last_code()
+    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(seconds=61))  # past the cooldown
+    assert ask(client, "owner@test.com").status_code == 200
+    newer = last_code()
+    assert EmailOtp.objects.filter(email="owner@test.com").count() == 1
+    if older != newer:  # one in a million the same six digits come out twice
+        assert verify(client, "owner@test.com", older).json()["message"] == "Invalid code."
+    assert verify(client, "owner@test.com", newer).status_code == 200
+
+
 def test_an_unapproved_account_is_held(db):
     make_user(approved=False)
     client = Client()
