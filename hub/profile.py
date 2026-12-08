@@ -50,6 +50,23 @@ def display_name(user: User) -> str:
     return f"{_clean(user.first_name)} {_clean(user.last_name)}".strip() or _clean(user.email) or _clean(user.username)
 
 
+def _looks_like_address(value: str) -> bool:
+    """The rule ``update_profile`` refuses by: one @ with something either side, no space, ASCII."""
+    return " " not in value and value.count("@") == 1 and all(value.split("@")) and is_ascii_email(value)
+
+
+def contact_email(user: User) -> str:
+    """The person's email - or, when the account has none, its username if that is an address:
+    every account loaded from v2 kept its address only as the username (user, 2026-12-08; the
+    team list does the same in ``hub/company.py``). The chat offers it as the reply address, My
+    Profile shows it, and saving it there fills the email."""
+    email = _clean(user.email)
+    if email:
+        return email
+    username = _clean(user.username)
+    return username if _looks_like_address(username) else ""
+
+
 def initials(user: User) -> str:
     return (_clean(user.first_name)[:1] + _clean(user.last_name)[:1]).upper() or "?"
 
@@ -89,7 +106,7 @@ def can_view_subscriptions(user: User) -> bool:
 def profile_payload(user: User, entity: dict | None = None) -> dict:
     return {
         "user": {"id": str(user.id), "first_name": _clean(user.first_name), "last_name": _clean(user.last_name),
-                 "name": display_name(user), "initials": initials(user), "email": _clean(user.email),
+                 "name": display_name(user), "initials": initials(user), "email": contact_email(user),
                  "can_view_subscriptions": can_view_subscriptions(user),
                  # My Profile's Communication preferences (the T&C rework, 2026-12-03): the latest
                  # marketing_consent row; no row is Off.

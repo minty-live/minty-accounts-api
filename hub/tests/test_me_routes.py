@@ -53,6 +53,30 @@ def test_the_person_alone_when_opened_from_the_entity_list(db):
                                    "can_view_subscriptions": False, "marketing": False}
 
 
+@pytest.mark.parametrize("username, shown", [
+    ("olive@old.com", "olive@old.com"),  # loaded from v2: the address was only ever the username
+    ("olive-handle", ""),                # a handle is not an address
+    ("not an@email", ""),
+])
+def test_an_account_with_no_email_offers_its_username_when_that_is_an_address(db, username, shown):
+    """User, 2026-12-08: 90 of 140 local accounts (every v2 one) have no email, the address being
+    their username - so the chat had no email to suggest and My Profile showed none."""
+    me = make_user()
+    User.objects.filter(id=me.id).update(email="", username=username)
+    me.refresh_from_db()
+    assert call("get", "/api/me/profile", me).json()["user"]["email"] == shown
+
+
+def test_saving_the_offered_address_fills_the_email_and_keeps_the_username(db):
+    me = make_user()
+    User.objects.filter(id=me.id).update(email=None, username="olive@old.com")
+    me.refresh_from_db()
+    resp = call("patch", "/api/me/profile", me, {"email": "olive@old.com"})
+    assert resp.status_code == 200
+    me.refresh_from_db()
+    assert (me.email, me.username) == ("olive@old.com", "olive@old.com")
+
+
 def _pays_for(person, entity):
     from minty_db.models import EntityModuleSubscription
 
