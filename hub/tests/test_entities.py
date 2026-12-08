@@ -91,7 +91,21 @@ def test_an_entry_carries_every_field(db, catalogue, subscriptions):
     assert entry == {"id": str(entity.id), "name": "Acme", "status": "connected", "modules": ["PETTY_CASH"],
                      "trial_modules": [], "trial_module_names": [], "last_accessed_at": "2026-11-05T16:30:00+00:00",
                      "last_accessed_by": "Olive Owner", "role": "cashier", "trial_ends_on": None,
-                     "payment_failed": False, "archived_at": None, "xero_org_name": None}
+                     "payment_failed": False, "archived_at": None, "xero_org_name": None,
+                     "can_set_up": True}
+
+
+def test_a_company_still_onboarding_opens_only_for_its_creator(db, catalogue, subscriptions):
+    """Owner, 2026-12-08: only the person who started setup (the subscriber) may open it; an invited
+    member sees the row but cannot set it up. A superuser can."""
+    creator, invitee, boss = make_user(), make_user("invitee@test.com"), make_user("boss@test.com")
+    wizard = company("Wizard", status="onboarding", member=creator, catalogue=catalogue)
+    Entity.objects.filter(id=wizard.id).update(subscriber_user_id=creator.id)
+    UserEntity.objects.create(user_id=invitee.id, entity_id=wizard.id, role="admin", approved=True)
+    User.objects.filter(id=boss.id).update(system_role="superadmin")
+    seen = {who: get(person).json()["entities"][0]["can_set_up"]
+            for who, person in (("creator", creator), ("invitee", invitee), ("boss", User.objects.get(id=boss.id)))}
+    assert seen == {"creator": True, "invitee": False, "boss": True}
 
 
 def test_a_connected_company_names_its_xero_organisation(db, catalogue, subscriptions):

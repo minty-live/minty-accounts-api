@@ -297,7 +297,8 @@ def wizard(db):
     for code, name in (("PETTY_CASH", "Petty Cash"), ("PAYMENT_REQUEST", "Payment Request")):
         EntityFunction.objects.create(id=uuid.uuid4(), function_code=code, function_name=name)
     admin = make_user("admin@test.com")
-    company = Entity.objects.create(id=uuid.uuid4(), name="New Co", status="onboarding")
+    company = Entity.objects.create(id=uuid.uuid4(), name="New Co", status="onboarding",
+                                    subscriber_user_id=admin.id)  # the creator holds it from creation
     from minty_db.models import UserEntity
 
     UserEntity.objects.create(user_id=admin.id, entity_id=company.id, role="admin", approved=True)
@@ -348,6 +349,24 @@ def test_a_stranger_or_an_unapproved_member_cannot_shape_someone_elses_onboardin
     assert not EntityFunctionMap.objects.exists()
 
 
+@pytest.mark.parametrize("role", ["admin", "accountant", "shop_manager"])
+def test_an_invited_member_cannot_shape_the_setup_only_its_creator_can(wizard, role):
+    """Owner, 2026-12-08: only the person who started setup finishes it - an invited member, even an
+    admin, is refused the wizard's routes here; a superuser is not."""
+    from minty_db.models import User, UserEntity
+
+    _admin, company = wizard
+    invitee = make_user("invitee@test.com")
+    UserEntity.objects.create(user_id=invitee.id, entity_id=company.id, role=role, approved=True)
+    assert modules(invitee, company, modules=["PETTY_CASH"]).status_code == 403
+    assert send(invitee, company).status_code == 403
+    assert onboard("get", "/api/onboarding/invite", invitee, entity_id=str(company.id)).status_code == 403
+    assert not EntityFunctionMap.objects.exists()
+    User.objects.filter(id=invitee.id).update(system_role="superadmin")
+    assert onboard("get", "/api/onboarding/invite", User.objects.get(id=invitee.id),
+                   entity_id=str(company.id)).status_code == 200
+
+
 # ---- onboarding: invitations ------------------------------------------------------------------
 
 
@@ -392,6 +411,9 @@ def test_only_those_who_may_invite_do_and_never_above_their_own_role(invited):
     from minty_db.models import UserEntity
 
     _admin, company = invited
+    # Past onboarding: while it is still onboarding only its creator reaches these routes at all
+    # (owner, 2026-12-08; test_an_invited_member_cannot_shape_the_setup_only_its_creator_can).
+    Entity.objects.filter(id=company.id).update(status="connected")
     cashier, manager = make_user("cash@test.com"), make_user("mgr@test.com")
     UserEntity.objects.create(user_id=cashier.id, entity_id=company.id, role="cashier", approved=True)
     UserEntity.objects.create(user_id=manager.id, entity_id=company.id, role="shop_manager", approved=True)

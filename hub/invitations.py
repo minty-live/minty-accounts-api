@@ -149,6 +149,17 @@ def accept_invitation(token: str, user_id) -> tuple[str | None, str | None]:
     return str(invitation.entity_id), None
 
 
+def landing_after_accept(entity_id) -> str:
+    """Where an accepted invitation lands: the company's Petty Cash, or - while the company is
+    still onboarding - the company list (owner, 2026-12-08: only the person who started setup
+    finishes it; the invitee waits on the list until the company is live)."""
+    from hub.addresses import company_path
+
+    if Entity.objects.filter(id=entity_id, status="onboarding").exists():
+        return "/entity"
+    return company_path(entity_id, "petty-cash")
+
+
 def pending_invitations(entity_id) -> list[Invitation]:
     return list(Invitation.objects.filter(entity_id=entity_id, status="pending").order_by("-created_at"))
 

@@ -35,7 +35,7 @@ from minty_db.models import Entity, EntityFunction, EntityFunctionMap, User, Use
 from core import subscription_client
 from hub import module_trials
 from hub.notices import read_notices
-from hub.policy import is_superuser
+from hub.policy import is_superuser, may_set_up
 from hub.transport import guard, refuse, respond
 
 logger = logging.getLogger("minty-accounts-api")
@@ -129,6 +129,9 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             # minty-web's Xero badge (2026-11-16): connected companies only - a disconnected one keeps its
             # organisation (2026-11-10) without being connected to it.
             "xero_org_name": (row.xero_tenant_name or None) if row.status == "connected" else None,
+            # Owner, 2026-12-08: a company still onboarding opens only for the person who started it
+            # (its subscriber) or a superuser; minty-web draws everyone else's row unclickable.
+            "can_set_up": may_set_up(user, row),
         })
     return entries
 

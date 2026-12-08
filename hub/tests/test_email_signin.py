@@ -348,6 +348,20 @@ def test_an_invitee_signs_up_by_code_and_lands_in_the_company(invited):
     assert TermsConsent.objects.get(user_id=user.id).source == "signup_invite"
 
 
+def test_an_invitee_into_a_company_still_onboarding_lands_on_the_company_list(invited):
+    """Owner, 2026-12-08: only the creator finishes setup; an invitee is sent to the company list."""
+    company, invitation = invited
+    Entity.objects.filter(id=company.id).update(status="onboarding")
+    client = Client()
+    ask(client, "invitee@test.com", invite=invitation.token)
+    verified = verify(client, "invitee@test.com", invite=invitation.token, first_name="Ivy", last_name="Lee",
+                      terms_accepted=True, terms_version=LIVE)
+    assert verified.status_code == 200, verified.json()
+    assert follow_handoff(client, verified)["Location"] == "/entity"
+    user = User.objects.get(email="invitee@test.com")
+    assert UserEntity.objects.filter(user_id=user.id, entity_id=company.id, approved=True).exists()
+
+
 def test_an_invitation_for_another_address_is_refused_before_a_code_goes_out(invited):
     _company, invitation = invited
     make_user("someone@test.com")

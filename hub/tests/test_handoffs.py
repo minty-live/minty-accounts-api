@@ -157,7 +157,7 @@ def test_petty_cash_switched_off_gets_no_token_and_onboarding_goes_to_the_wizard
     shop["modules"]()
     client = login(Client(), cashier(shop))
     assert client.get("/handoff/petty-cash-web", {"entity_id": str(shop["entity"].id)})["Location"] == "/entity"
-    Entity.objects.filter(id=shop["entity"].id).update(status="onboarding")
+    Entity.objects.filter(id=shop["entity"].id).update(status="onboarding", subscriber_user_id=shop["owner"].id)
     client = login(Client(), shop["owner"])
     wizard = urlsplit(client.get("/handoff/petty-cash-web", {"entity_id": str(shop["entity"].id)})["Location"])
     assert f"{wizard.scheme}://{wizard.netloc}" == ONB
@@ -165,6 +165,60 @@ def test_petty_cash_switched_off_gets_no_token_and_onboarding_goes_to_the_wizard
     assert "token" not in query
     assert jwt.decode(swap(query["code"][0], ONB), settings.SECRET_KEY, algorithms=["HS256"])["scope"] == "onboarding"
     assert query["entity_id"] == [str(shop["entity"].id)]
+
+
+def setting_up(shop):
+    """The company mid-onboarding, its creator (the owner) its subscriber."""
+    Entity.objects.filter(id=shop["entity"].id).update(status="onboarding", subscriber_user_id=shop["owner"].id)
+
+
+def wizard_origin(resp):
+    parts = urlsplit(resp["Location"])
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+@pytest.mark.parametrize("route", ["modules", "petty-cash-web"])
+@pytest.mark.parametrize("role", ["admin", "accountant", "shop_manager", "cashier"])
+def test_only_the_creator_enters_a_companys_setup_an_invitee_lands_on_the_list(shop, route, role):
+    """Owner, 2026-12-08: the person who started onboarding is the only one who finishes it; anyone
+    else the company invites (any role) is sent to the company list, with no onboarding token."""
+    setting_up(shop)
+    invitee = make_user("invitee@test.com")
+    UserEntity.objects.create(user_id=invitee.id, entity_id=shop["entity"].id, role=role, approved=True)
+    path = (f"/entity/{ref(shop['entity'])}/modules" if route == "modules"
+            else f"/handoff/petty-cash-web?entity_id={shop['entity'].id}")
+    resp = login(Client(), invitee).get(path)
+    assert resp.status_code == 302 and resp["Location"] == "/entity"
+    assert wizard_origin(login(Client(), shop["owner"]).get(path)) == ONB
+
+
+def test_a_stranger_is_refused_before_any_wizard_token(shop):
+    setting_up(shop)
+    resp = login(Client(), shop["stranger"]).get(f"/entity/{ref(shop['entity'])}/modules")
+    assert resp["Location"] == "/entity"
+
+
+def test_a_superuser_may_open_anyones_setup(shop):
+    setting_up(shop)
+    User.objects.filter(id=shop["stranger"].id).update(system_role="superadmin")
+    boss = User.objects.get(id=shop["stranger"].id)
+    assert wizard_origin(login(Client(), boss).get(f"/entity/{ref(shop['entity'])}/modules")) == ONB
+
+
+def test_may_set_up_is_the_subscriber_or_a_superuser_only_while_onboarding(shop):
+    from hub.policy import may_set_up
+
+    invitee = make_user("invitee@test.com")
+    entity = Entity.objects.get(id=shop["entity"].id)
+    assert may_set_up(invitee, entity)  # a company past onboarding: no setup to guard
+    setting_up(shop)
+    entity.refresh_from_db()
+    assert may_set_up(shop["owner"], entity) and not may_set_up(invitee, entity)
+    Entity.objects.filter(id=entity.id).update(subscriber_user_id=None)
+    entity.refresh_from_db()
+    assert not may_set_up(shop["owner"], entity)  # nobody holds it: superusers only
+    User.objects.filter(id=invitee.id).update(system_role="superadmin")
+    assert may_set_up(User.objects.get(id=invitee.id), entity)
 
 
 def test_the_minty_web_handoff_scoped_unscoped_and_never_an_open_redirect(shop):

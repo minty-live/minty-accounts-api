@@ -73,7 +73,8 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    **Single use (2026-11-06):** verify parks the hand-off as a pending `django_session` row
    (5 minutes) and the URL carries its key, signed (`HANDOFF_SALT`); the landing deletes the row
    and signs in only when the delete removed it, so a replay, a copied link or a second tab signs
-   nobody in. An invitation is accepted first and lands on that company's address; otherwise the
+   nobody in. An invitation is accepted first and lands on that company's address - or, while the
+   company is still onboarding, on the company list (section 2.3); otherwise the
    parked `next` (checked again), else `/index` - the company list - for everyone, a superadmin
    included.
 
@@ -121,7 +122,14 @@ bounces to the sign-in page (`hub_login_url`) with the token, the invited addres
 a used or expired link says so there, and someone else signed in is signed out first. The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
-approves the person and marks the invitation accepted. **A Xero invitation makes no account at the
+approves the person and marks the invitation accepted. **Into a company still onboarding (owner,
+2026-12-08): only the person who started the setup finishes it.** The invitee lands on the company
+list (`invitations.landing_after_accept`, both sign-ins), not in the company. Its row there is not
+a link (`can_set_up: false`), and every way into the wizard refuses them:
+- The hand-offs (`/entity/<co>/modules`, `/handoff/petty-cash-web`) send anyone but the company's
+  subscriber (`entities.subscriber_user_id`, the creator from creation) or a superuser to the list,
+  minting no onboarding token (`hub.policy.may_set_up`).
+- The wizard's routes here (`hub/onboarding.py`) and minty-onboarding-api's answer them 403. **A Xero invitation makes no account at the
 callback (the T&C rework, 2026-12-03):** the login is parked with its invitation like any new Xero
 login, the sign-up asks for the Terms and Privacy tick (`signup-details` says `invited: true`), and
 the account, both agreements and the membership come only after it. `POST /legal/invite-terms-status`

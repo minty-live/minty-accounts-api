@@ -46,7 +46,7 @@ from hub.addresses import company_path
 from hub.company import _sync_connection, held_elsewhere_sentence
 from hub.email_signin import park_xero_signup, resolve_user_by_email
 from hub.front_door import signed_in_or_door
-from hub.invitations import accept_invitation
+from hub.invitations import accept_invitation, landing_after_accept
 from hub.links import handoff_origin, hub_login_url
 from hub.notices import sign_conflict
 from hub.policy import Permission, has_entity_access, has_permission
@@ -516,7 +516,7 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
         _login(request, user)
         logger.info("Xero login: user %s accepted invite to entity %s.", user.id, entity_id_accepted)
         flash(request, "Invitation accepted — welcome aboard!", "success")
-        return HttpResponseRedirect(company_path(entity_id_accepted, "petty-cash"))
+        return HttpResponseRedirect(landing_after_accept(entity_id_accepted))
 
     _login(request, user)
     # Whatever a pre-sign-in request left queued ("couldn't find that one") would toast beside

@@ -7,7 +7,8 @@ minty-subscription-api's "invite an admin" forwards to ``/invite``.
   token is 401 ``{"error": "Unauthorized"}``; a person who owes the Terms is 403
   ``terms_acceptance_required`` (``hub.transport.terms_refused``, the T&C rework 2026-12-02). CORS answers the onboarding app (``ONBOARDING_WEB_URL``,
   its ``EXTRA_FRONTEND_ORIGINS`` entry or its preview sets) with ``GET, POST, PUT, OPTIONS``.
-  Each route then checks the company it is given, by permission.
+  Each route then checks the company it is given, by permission - and, while it is still onboarding,
+  that the caller is the person who started it (its subscriber) or a superuser (owner, 2026-12-08).
 - ``POST /api/onboarding/modules`` ``{entity_id, modules: [...]}`` (or the older ``module``):
   the chosen modules on and the others off, one ``entity_function_map`` row each. It answers
   ``{"modules": {code: bool}}``. Only an approved member may choose; Flask accepted any membership
@@ -35,7 +36,7 @@ from core.flask_json import flask_json
 from core.logged import logged
 from hub import invitations
 from hub.company import held_elsewhere_sentence
-from hub.policy import Permission, can_manage_role_assignment_for_entity, has_permission
+from hub.policy import Permission, can_manage_role_assignment_for_entity, has_permission, may_set_up
 from hub.rules import invite_address_error
 from hub.transport import bearer_user_id, cors_origin, terms_refused
 from xero.services.disconnect import disconnect_entity_from_xero, disconnect_onboarding_entity
@@ -89,9 +90,17 @@ def _user(user_id: str) -> User | None:
     return User.objects.filter(id=user_id).first() if _uuid(user_id) else None
 
 
+def _sets_up(user: User | None, entity_id) -> bool:
+    """Owner, 2026-12-08: a company still onboarding is set up only by the person who started it
+    (its subscriber) or a superuser - the same rule as the hand-offs (``hub.policy.may_set_up``)."""
+    org = Entity.objects.filter(id=entity_id).only("id", "status", "subscriber_user_id").first()
+    return org is not None and may_set_up(user, org)
+
+
 def _may(user_id: str, permission: Permission, entity_id) -> bool:
     user = _user(user_id)
-    return bool(user is not None and _uuid(entity_id) and has_permission(user, permission, str(entity_id)))
+    return bool(user is not None and _uuid(entity_id) and has_permission(user, permission, str(entity_id))
+                and _sets_up(user, entity_id))
 
 
 # ---- modules ----------------------------------------------------------------------------------
@@ -145,7 +154,8 @@ def onboarding_modules(request: HttpRequest) -> HttpResponse:
     if not selected:
         return _respond(request, {"error": "at least one module is required"}, 400)
     if not (_uuid(entity_id) and _uuid(user_id)
-            and UserEntity.objects.filter(user_id=user_id, entity_id=entity_id, approved=True).exists()):
+            and UserEntity.objects.filter(user_id=user_id, entity_id=entity_id, approved=True).exists()
+            and _sets_up(_user(user_id), entity_id)):
         return _respond(request, {"error": "You don't have access to this entity"}, 403)
     data, status = apply_module_selections(entity_id, set(selected), user_id)
     logger.info("onboarding modules entity=%s actor=%s status=%s modules=%s", entity_id, user_id, status,

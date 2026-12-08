@@ -559,6 +559,17 @@ def test_an_invitee_with_no_account_is_asked_first_and_joins_only_after_the_tick
     assert client.session["user_id"] == str(person.id), resp["Location"]
 
 
+def test_an_existing_person_invited_into_a_company_still_onboarding_lands_on_the_list(shop, xero):
+    """Owner, 2026-12-08: only the creator finishes setup; an invitee lands on the company list."""
+    Entity.objects.filter(id=shop["entity"].id).update(status="onboarding")
+    invitation(shop["entity"], "invitee@test.com")
+    make_user("invitee@test.com")
+    xero.email = "invitee@test.com"
+    client = Client()
+    resp = callback(client, state_of(client.get("/xero_auth", {"invite": "inv-1"})))
+    assert resp["Location"] == "/entity"
+
+
 def test_an_invitation_for_another_address_makes_nobody(shop, xero):
     invitation(shop["entity"], "someone@test.com")
     xero.email = "invitee@test.com"

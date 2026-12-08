@@ -123,6 +123,19 @@ def has_entity_membership(user: Any, entity_id: str | None) -> bool:
     return _membership_for(str(user.id), str(entity_id)) is not None
 
 
+def may_set_up(user: Any, entity: Any) -> bool:
+    """Whether ``user`` may enter ``entity``'s onboarding (owner, 2026-12-08): only the person who
+    started it - its subscriber (``entities.subscriber_user_id``, the creator from creation) - or a
+    superuser. Anyone else it invites, any role, waits on the company list. A company past
+    onboarding has no setup to guard, so this is True for it. onboarding-api applies the same rule."""
+    if str(getattr(entity, "status", "") or "") != "onboarding":
+        return True
+    if is_superuser(user):
+        return True
+    subscriber = getattr(entity, "subscriber_user_id", None)
+    return bool(subscriber and user and str(subscriber) == str(getattr(user, "id", "")))
+
+
 def has_entity_access(user: Any, entity_id: str | None, require_approved: bool = True) -> bool:
     if not user or not entity_id or not getattr(user, "id", None):
         return False

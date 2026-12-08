@@ -16,7 +16,8 @@ the session alone.
 **Routes** (signed in, else the front door with ``next``):
 - ``/entity``: minty-web's company list with an unscoped token, carrying what was flashed.
 - ``/entity/create``: the onboarding wizard, fresh.
-- ``/entity/<co>/modules``: mid-onboarding to the wizard; one module to that app; both to
+- ``/entity/<co>/modules``: mid-onboarding to the wizard - only for its creator (the subscriber) or a
+  superuser; any other member to the company list (owner, 2026-12-08); one module to that app; both to
   minty-web's module choice. ``/entity/<co>/petty-cash`` and ``/payment-request`` straight in.
 - ``/handoff/minty-web``, ``/handoff/petty-cash-web``, ``/profile``: a fresh token at the click.
 - ``/entity/<co>/enter?next=``: back from an app, on the session; without one, the front door,
@@ -53,6 +54,7 @@ from hub.policy import (
     has_permission,
     is_superuser,
     is_superuser_readonly,
+    may_set_up,
 )
 from hub.profile import entity_context
 from hub.session import (
@@ -258,6 +260,15 @@ def _to_list(request: HttpRequest, message: str | None = None, category: str = "
     return HttpResponseRedirect("/entity")
 
 
+def _to_setup(request: HttpRequest, user: User, org: Entity) -> HttpResponse:
+    """A company still onboarding: its creator (or a superuser) to the wizard; anyone else the
+    company invited to the company list, with no onboarding token (owner, 2026-12-08)."""
+    if not may_set_up(user, org):
+        logger.info("setup refused: entity=%s is still onboarding and user=%s is not its creator", org.id, user.id)
+        return _to_list(request)
+    return HttpResponseRedirect(onboarding_launch_url(request, user, entity_name=org.name or "", entity_id=org.id))
+
+
 def _module_off(request: HttpRequest, user: User, entity_id, otherwise: Callable[[], HttpResponse]) -> HttpResponse:
     """A module switched off (expired, cancelled, never started): someone who can see the company's
     subscription (accountant and up - the list's own rule) lands on the company's Module &
@@ -339,10 +350,10 @@ def module_selector(request: HttpRequest, entity_id) -> HttpResponse:
     org = _entity(entity_id)
     if org is None:
         return _to_list(request, NOT_FOUND)
-    if org.status == "onboarding":
-        return HttpResponseRedirect(onboarding_launch_url(request, user, entity_name=org.name or "", entity_id=org.id))
     if not is_superuser(user) and not UserEntity.objects.filter(user_id=user.id, entity_id=org.id).exists():
         return _to_list(request, NO_PERMISSION)
+    if org.status == "onboarding":
+        return _to_setup(request, user, org)
     Entity.objects.filter(id=org.id).update(last_accessed_at=datetime.now(UTC), last_accessed_by_user_id=user.id)
     resume_presence(user)
     if not module_enabled(org.id, MODULE_BILL):
@@ -422,7 +433,7 @@ def handoff_petty_cash_web(request: HttpRequest) -> HttpResponse:
         return _to_list(request, NO_PERMISSION)
     org = Entity.objects.get(id=entity_id)
     if org.status == "onboarding":
-        return HttpResponseRedirect(onboarding_launch_url(request, user, entity_name=org.name or "", entity_id=org.id))
+        return _to_setup(request, user, org)
     if not module_enabled(org.id, MODULE_PETTY_CASH):
         return _module_off(request, user, org.id, lambda: _to_list(request, module_off_warning(
             org.id, MODULE_PETTY_CASH, "Petty Cash isn't switched on for this company yet - an admin can turn it on "
