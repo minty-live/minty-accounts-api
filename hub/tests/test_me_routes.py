@@ -197,7 +197,7 @@ def test_the_28_november_2026_terms_are_asked_for_and_a_beta_1_agreement_reads_a
         "2026-11-28", "2026-11-28")
     terms = registry.get_version(registry.TERMS, "2026-11-28")
     assert (terms.sha256, terms.effective_date, terms.is_pinned) == (
-        "9becec320755cc43acec99244f2497f19fd9e7bea57234592cf4e71e7e8bac30", "28 November 2026", True)
+        "e2d5e2606a42e3aba2e7f9c2aac9c8da2ac342e712039ec70cf305dec9de0cf7", "28 November 2026", True)
     privacy = registry.get_version(registry.PRIVACY, "2026-11-28")
     assert (privacy.sha256, privacy.effective_date, privacy.is_pinned) == (
         "7cbb14ef7bc71e70aad7fd45af40cde50298939a1b0be8b5835cdf5c3fbad034", "28 November 2026", True)

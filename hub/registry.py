@@ -188,6 +188,8 @@ class ManifestEntry:
 #
 # terms/2026-11-28 and privacy/2026-11-28 (the owner's documents of 28 Nov 2026)
 # were pinned on 2026-12-01 with minty-web's fingerprints.
+# terms/2026-11-28 was re-pinned in place on 2026-12-08 (owner, dev period: the
+# Subscriber added); earlier test acceptances keep the old fingerprint.
 MANIFEST: dict[tuple[str, str], ManifestEntry] = {
     (TERMS, "beta-1"): ManifestEntry(
         kind=TERMS,
@@ -206,7 +208,7 @@ MANIFEST: dict[tuple[str, str], ManifestEntry] = {
     (TERMS, "2026-11-28"): ManifestEntry(
         kind=TERMS,
         version="2026-11-28",
-        sha256="9becec320755cc43acec99244f2497f19fd9e7bea57234592cf4e71e7e8bac30",
+        sha256="e2d5e2606a42e3aba2e7f9c2aac9c8da2ac342e712039ec70cf305dec9de0cf7",
         effective_date="28 November 2026",
         is_pinned=True,
     ),
