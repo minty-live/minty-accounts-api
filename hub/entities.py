@@ -82,6 +82,12 @@ def _company_day(iso: str, zone_name: str | None) -> str:
     return instant.astimezone(zone).date().isoformat()
 
 
+def _contact(person: User | None) -> str | None:
+    if person is None:
+        return None
+    return f"{person.first_name or ''} {person.last_name or ''}".strip() or person.email or None
+
+
 def build_entity_list(user: User, archived: str = "all") -> list[dict]:
     query = Entity.objects.all()
     if not is_superuser(user):
@@ -98,6 +104,11 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
     roles = dict(UserEntity.objects.filter(user_id=user.id, entity_id__in=ids).values_list("entity_id", "role"))
     accessors = {u.id: u for u in User.objects.filter(id__in={r.last_accessed_by_user_id for r in rows
                                                               if r.last_accessed_by_user_id})}
+    # Whom to contact about a setup the person may not open (the user, 2026-12-08): its subscriber.
+    locked = [r for r in rows if not may_set_up(user, r)]
+    subscribers = {u.id: u for u in User.objects.filter(id__in={r.subscriber_user_id for r in locked
+                                                                if r.subscriber_user_id})}
+    locked_ids = {r.id for r in locked}
     modules = _modules(ids)
     attention = subscription_client.attention(ids)
     labels = _display_names({code for flags in attention.values() for code in (flags.get("trials") or {})})
@@ -131,7 +142,9 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             "xero_org_name": (row.xero_tenant_name or None) if row.status == "connected" else None,
             # Owner, 2026-12-08: a company still onboarding opens only for the person who started it
             # (its subscriber) or a superuser; minty-web draws everyone else's row unclickable.
-            "can_set_up": may_set_up(user, row),
+            "can_set_up": row.id not in locked_ids,
+            # The subscriber's name, else their address, on a row the person may not open; else null.
+            "setup_contact": _contact(subscribers.get(row.subscriber_user_id)) if row.id in locked_ids else None,
         })
     return entries
 

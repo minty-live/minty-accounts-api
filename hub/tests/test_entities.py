@@ -92,7 +92,7 @@ def test_an_entry_carries_every_field(db, catalogue, subscriptions):
                      "trial_modules": [], "trial_module_names": [], "last_accessed_at": "2026-11-05T16:30:00+00:00",
                      "last_accessed_by": "Olive Owner", "role": "cashier", "trial_ends_on": None,
                      "payment_failed": False, "archived_at": None, "xero_org_name": None,
-                     "can_set_up": True}
+                     "can_set_up": True, "setup_contact": None}
 
 
 def test_a_company_still_onboarding_opens_only_for_its_creator(db, catalogue, subscriptions):
@@ -106,6 +106,21 @@ def test_a_company_still_onboarding_opens_only_for_its_creator(db, catalogue, su
     seen = {who: get(person).json()["entities"][0]["can_set_up"]
             for who, person in (("creator", creator), ("invitee", invitee), ("boss", User.objects.get(id=boss.id)))}
     assert seen == {"creator": True, "invitee": False, "boss": True}
+
+
+def test_a_locked_setup_names_whom_to_contact(db, catalogue, subscriptions):
+    """The user, 2026-12-08: the row someone else is setting up says whom to contact - the
+    subscriber's name, else their address; nobody named on a row the person may open."""
+    creator, invitee = make_user(), make_user("invitee@test.com")
+    wizard = company("Wizard", status="onboarding", member=creator, catalogue=catalogue)
+    Entity.objects.filter(id=wizard.id).update(subscriber_user_id=creator.id)
+    UserEntity.objects.create(user_id=invitee.id, entity_id=wizard.id, role="cashier", approved=True)
+    assert get(invitee).json()["entities"][0]["setup_contact"] == "Olive Owner"
+    assert get(creator).json()["entities"][0]["setup_contact"] is None
+    User.objects.filter(id=creator.id).update(first_name="", last_name="")
+    assert get(invitee).json()["entities"][0]["setup_contact"] == "owner@test.com"
+    Entity.objects.filter(id=wizard.id).update(subscriber_user_id=None)
+    assert get(invitee).json()["entities"][0]["setup_contact"] is None
 
 
 def test_a_connected_company_names_its_xero_organisation(db, catalogue, subscriptions):
