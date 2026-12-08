@@ -239,6 +239,24 @@ def test_the_subscriber_keeps_admin_and_the_company_before_billing_is_confirmed(
                 {"role": "accountant"}).status_code == 200
 
 
+def test_the_users_tab_offers_no_removal_or_role_change_for_the_subscriber(shop):
+    """The page offers only what the guards allow: the subscriber's row has no remove and no role
+    picker (every role it offers below admin would be refused) until they hand the subscription over."""
+    entity = shop["entity"]
+    second = member(entity, "second@test.com", "admin")
+
+    def row(person):
+        return {m["email"]: m for m in users_page(person, entity)["members"]}["second@test.com"]
+
+    assert row(shop["admin"])["can_remove"] is True and row(shop["admin"])["can_change_role"] is True
+    Entity.objects.filter(id=entity.id).update(subscriber_user_id=second.id)
+    held = row(shop["admin"])
+    assert held["subscriber"] is True and held["can_remove"] is False and held["can_change_role"] is False
+    assert row(second)["can_remove"] is False, "themselves too"
+    others = {m["email"]: m for m in users_page(shop["admin"], entity)["members"]}
+    assert others["cash@test.com"]["can_remove"] is True, "only the subscriber's row changes"
+
+
 def test_a_change_below_admin_never_asks_the_subscription_api(shop, facts):
     facts["value"] = None
     resp = call("patch", f"/api/me/company/users/{shop['cashier'].id}", shop["admin"], shop["entity"].id,

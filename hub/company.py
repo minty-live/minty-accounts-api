@@ -119,11 +119,15 @@ def _users_page(user: User, entity_id: str) -> dict:
     def member(row) -> dict:
         person, role = row.user, str(row.role or "")
         may_touch = can_manage_role_assignment_for_entity(user, role, entity_id)
+        # The subscriber is kept an admin until they hand the subscription over (_not_subscriber), so
+        # their row offers no removal, and no role picker while every role it offers is a step out of admin.
+        holds = subscriber == str(person.id)
+        keeps_role = holds and not role_at_least(role, Role.SUPER_ADMIN.value)
         return {"id": str(person.id), "first_name": person.first_name or "", "last_name": person.last_name or "",
                 "email": person.email or person.username or "", "initials": initials(person), "role": role,
-                "role_label": role_label(role), "subscriber": subscriber == str(person.id),
-                "is_you": person.id == user.id, "can_change_role": can_assign and may_touch,
-                "can_remove": can_delete and may_touch}
+                "role_label": role_label(role), "subscriber": holds,
+                "is_you": person.id == user.id, "can_change_role": can_assign and may_touch and not keeps_role,
+                "can_remove": can_delete and may_touch and not holds}
 
     def invitation(inv: Invitation) -> dict:
         role = str(inv.role or "")
