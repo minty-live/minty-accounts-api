@@ -707,8 +707,11 @@ def test_no_financial_year_end_fails_the_connect_and_hands_the_grant_back(shop, 
     assert not UserToken.objects.filter(user_id=shop["owner"].id).exists()
 
 
-MISMATCH = ("Acme Ltd uses USD in Xero, but Olive & Vine uses HKD in Minty, so it wasn't connected. Change the "
-            "entity's currency to USD in Settings, under General, or connect a Xero organisation that uses HKD.")
+MISMATCH = ("Acme Ltd uses USD in Xero, but Olive & Vine uses HKD in Minty, so it wasn't connected. Connect a "
+            "Xero organisation that uses HKD.")  # past onboarding the currency is fixed (the owner, 2026-12-09)
+MISMATCH_ONBOARDING = ("Acme Ltd uses USD in Xero, but Olive & Vine uses HKD in Minty, so it wasn't connected. "
+                       "Change the entity's currency to USD in Settings, under General, or connect a Xero "
+                       "organisation that uses HKD.")
 
 
 def refused_and_handed_back(shop, xero):
@@ -717,12 +720,15 @@ def refused_and_handed_back(shop, xero):
     assert not UserToken.objects.filter(user_id=shop["owner"].id).exists()
 
 
-def test_an_organisation_in_another_currency_is_not_connected_and_says_what_to_change(shop, xero):
-    """The user, 2026-11-24: Minty never switches the currency; it says what to change."""
+@pytest.mark.parametrize("status, sentence", [("disconnected", MISMATCH), ("onboarding", MISMATCH_ONBOARDING)])
+def test_an_organisation_in_another_currency_is_not_connected_and_says_what_to_change(shop, xero, status, sentence):
+    """The user, 2026-11-24: Minty never switches the currency; it says what to change - only another
+    organisation once onboarding has ended, as the currency is fixed then (the owner, 2026-12-09)."""
     xero.base_currency = "USD"
+    Entity.objects.filter(id=shop["entity"].id).update(status=status)
     client = signed_in(shop["owner"])
     resp = callback(client, connect_flow(client, shop["entity"]))
-    assert resp["Location"] == "/entity" and flashes(client) == [("dialog", MISMATCH)]
+    assert resp["Location"] == "/entity" and flashes(client) == [("dialog", sentence)]
     refused_and_handed_back(shop, xero)
 
 

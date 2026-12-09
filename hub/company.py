@@ -64,6 +64,14 @@ CONNECTIONS_URL = "https://api.xero.com/connections"
 #: The user, 2026-11-24: a company connected to Xero keeps Xero's currency (checked at connect).
 CURRENCY_LOCKED = ("This entity is connected to Xero, so its currency stays the same as Xero's. To change it, "
                    "disconnect Xero first.")
+#: The owner, 2026-12-09: once onboarding ends the currency is fixed (a company with none may set it once).
+CURRENCY_FIXED = "This entity's currency can't be changed once setup is finished."
+
+
+def currency_fixed(org: Entity) -> bool:
+    """Past onboarding with a currency: it never changes again (the owner, 2026-12-09; onboarding-api's
+    ``update_entity`` keeps the same rule). A company with no currency may still set one."""
+    return org.status != "onboarding" and org.currency_id is not None
 
 
 def currency_locked(org: Entity) -> bool:
@@ -401,7 +409,8 @@ def _integration_page(user: User, entity_id: str) -> dict:
     return {
         "company": {"id": str(org.id), "name": org.name, "country_code": org.country_code,
                     "currency_id": str(org.currency_id) if org.currency_id else None},
-        "currency_locked": currency_locked(org),
+        "currency_locked": currency_locked(org) or currency_fixed(org),
+        "currency_fixed": currency_fixed(org),
         "modules": sorted(_modules([org.id]).get(str(org.id), set())),
         "countries": [{"code": c.country_code, "name": c.country_name_en}
                       for c in countries.distinct().order_by("display_order", "country_name_en")],
@@ -461,10 +470,11 @@ def _save_integration(request: HttpRequest, user: User, entity_id: str, data: di
     currency = CurrencyInfo.objects.filter(id=currency_id).first() if currency_id and _uuid(currency_id) else None
     if currency_id and currency is None:
         return refuse(request, "Pick one of the currencies offered.", 422)
-    if currency_locked(org):
-        # Connected to Xero: the currency stays Xero's; a country no longer brings its own.
+    if currency_fixed(org) or currency_locked(org):
+        # Fixed after onboarding, or connected to Xero (the currency stays Xero's): a different
+        # currency is refused, the same one is no change, and a country no longer brings its own.
         if currency is not None and str(currency.id) != str(org.currency_id):
-            return refuse(request, CURRENCY_LOCKED, 409)
+            return refuse(request, CURRENCY_FIXED if currency_fixed(org) else CURRENCY_LOCKED, 409)
         currency = None
     elif currency is None and country is not None and country.currency_id:
         currency = CurrencyInfo.objects.filter(id=country.currency_id).first()  # a country brings its own

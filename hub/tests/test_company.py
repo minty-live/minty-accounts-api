@@ -612,7 +612,13 @@ def singapore(shop):
     return sgd
 
 
+def onboarding(entity):
+    """Still in the wizard: the currency may change (it is fixed once onboarding ends, the owner 2026-12-09)."""
+    Entity.objects.filter(id=entity.id).update(status="onboarding")
+
+
 def test_a_country_alone_brings_its_currency_and_its_notes_and_coins(shop, singapore):
+    onboarding(shop["entity"])
     saved = integration(shop["accountant"], shop["entity"], {"country_code": "SG"})
     assert saved.status_code == 200, saved.json()
     assert saved.json()["company"]["currency_id"] == str(singapore.id)
@@ -620,6 +626,7 @@ def test_a_country_alone_brings_its_currency_and_its_notes_and_coins(shop, singa
 
 
 def test_a_currency_picked_by_hand_beats_the_countrys_own(shop, singapore):
+    onboarding(shop["entity"])
     hkd = str(shop["currency"].id)
     saved = integration(shop["accountant"], shop["entity"], {"country_code": "SG", "currency_id": hkd})
     assert saved.status_code == 200, saved.json()
@@ -632,21 +639,28 @@ def live(entity, monkeypatch, status="connected"):
     monkeypatch.setattr(company, "resolve_entity_access_token", lambda entity_id: None)
 
 
-@pytest.mark.parametrize("org, status, locked", [
-    (False, "disconnected", False),
-    (True, "connected", True),
-    (True, "onboarding", True),  # the wizard already linked Xero
-    (True, "disconnected", False),  # kept after a disconnect, or mid-matching
+@pytest.mark.parametrize("org, status, has_currency, locked, fixed", [
+    (False, "onboarding", True, False, False),  # in the wizard, no Xero: free
+    (True, "onboarding", True, True, False),  # the wizard already linked Xero
+    (False, "disconnected", True, True, True),  # past onboarding: fixed (the owner, 2026-12-09)
+    (True, "connected", True, True, True),
+    (True, "disconnected", True, True, True),  # kept after a disconnect, still fixed
+    (False, "disconnected", False, False, False),  # no currency yet: may be set once
 ])
-def test_the_tab_says_when_the_currency_follows_xero(shop, monkeypatch, org, status, locked):
+def test_the_tab_says_when_the_currency_is_locked(shop, monkeypatch, org, status, has_currency, locked, fixed):
+    Entity.objects.filter(id=shop["entity"].id).update(status=status)
     if org:
         live(shop["entity"], monkeypatch, status)
-    assert integration(shop["admin"], shop["entity"]).json()["currency_locked"] is locked
+    if not has_currency:
+        Entity.objects.filter(id=shop["entity"].id).update(currency_id=None)
+    page = integration(shop["admin"], shop["entity"]).json()
+    assert (page["currency_locked"], page["currency_fixed"]) == (locked, fixed)
 
 
 def test_a_connected_company_keeps_its_currency(shop, singapore, monkeypatch):
-    """The user, 2026-11-24: the currency is locked while the company is connected to Xero."""
-    live(shop["entity"], monkeypatch)
+    """The user, 2026-11-24: the currency is locked while the company is connected to Xero - in the
+    wizard too, where it is not yet fixed."""
+    live(shop["entity"], monkeypatch, "onboarding")
     hkd = str(shop["currency"].id)
     before = company_money(shop["entity"])
     resp = integration(shop["admin"], shop["entity"], {"currency_id": str(singapore.id)})
@@ -662,10 +676,36 @@ def test_a_connected_company_keeps_its_currency(shop, singapore, monkeypatch):
     assert saved.status_code == 200 and company_money(shop["entity"]) == ("SG", *before[1:])
 
 
-def test_a_disconnected_company_that_kept_its_organisation_may_change_currency(shop, singapore, monkeypatch):
-    live(shop["entity"], monkeypatch, "disconnected")
+@pytest.mark.parametrize("org, status", [(False, "disconnected"), (True, "connected"), (True, "disconnected")])
+def test_past_onboarding_the_currency_is_fixed(shop, singapore, monkeypatch, org, status):
+    """The owner, 2026-12-09: once onboarding ends the currency never changes, Xero or not."""
+    Entity.objects.filter(id=shop["entity"].id).update(status=status)
+    if org:
+        live(shop["entity"], monkeypatch, status)
+    hkd = str(shop["currency"].id)
+    before = company_money(shop["entity"])
+    resp = integration(shop["admin"], shop["entity"], {"currency_id": str(singapore.id)})
+    assert (resp.status_code, resp.json()) == (409, {"error": company.CURRENCY_FIXED})
+    assert company.CURRENCY_FIXED == "This entity's currency can't be changed once setup is finished."
+    assert company_money(shop["entity"]) == before
+    # the same currency sent back is no change; a country alone no longer brings its own
+    saved = integration(shop["admin"], shop["entity"], {"country_code": "SG", "currency_id": hkd})
+    assert saved.status_code == 200, saved.json()
+    assert company_money(shop["entity"]) == ("SG", *before[1:])
+    saved = integration(shop["admin"], shop["entity"], {"country_code": "HK"})
+    assert saved.status_code == 200 and company_money(shop["entity"]) == before
+
+
+def test_a_company_with_no_currency_may_set_one_once(shop, singapore):
+    """Petty Cash's Setup Required gate and the bill form send these here (the owner, 2026-12-09)."""
+    Entity.objects.filter(id=shop["entity"].id).update(currency_id=None)
+    assert integration(shop["admin"], shop["entity"]).json()["currency_locked"] is False
     saved = integration(shop["admin"], shop["entity"], {"currency_id": str(singapore.id)})
-    assert saved.status_code == 200 and company_money(shop["entity"])[1] == str(singapore.id)
+    assert saved.status_code == 200, saved.json()
+    assert company_money(shop["entity"])[1:] == (str(singapore.id), "$", {str(singapore.id)}, 2)
+    assert saved.json()["currency_fixed"] is True
+    resp = integration(shop["admin"], shop["entity"], {"currency_id": str(shop["currency"].id)})
+    assert (resp.status_code, resp.json()) == (409, {"error": company.CURRENCY_FIXED})
 
 
 def test_a_failed_save_is_a_500_and_changes_nothing(shop, singapore, monkeypatch):
@@ -673,6 +713,7 @@ def test_a_failed_save_is_a_500_and_changes_nothing(shop, singapore, monkeypatch
         raise RuntimeError("boom")
 
     monkeypatch.setattr(company, "sync_cash_settings", broken)
+    onboarding(shop["entity"])
     resp = integration(shop["admin"], shop["entity"], {"country_code": "SG"})
     assert (resp.status_code, resp.json()) == (500, {"error": company.SAVE_FAILED})
     assert Entity.objects.get(id=shop["entity"].id).country_code == "HK"

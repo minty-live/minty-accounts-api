@@ -290,6 +290,12 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
     company that linked Xero is locked and one mid-matching or kept after a disconnect is not). A
     different currency is a 409 (`CURRENCY_LOCKED`: "…so its currency stays the same as Xero's. To
     change it, disconnect Xero first."), and a country no longer brings its own currency.
+  - **Past onboarding the currency is fixed** (the owner, 2026-12-09; replaces 2026-11-03's "General is
+    where it changes"): `currency_fixed(org)` = status not `onboarding` and a currency set. A different
+    currency is a 409 (`CURRENCY_FIXED`: "This entity's currency can't be changed once setup is
+    finished."), checked before the Xero lock; the same one sent back is no change and a country goes
+    alone. A company with no currency may set one once. The page sends `currency_fixed`, and
+    `currency_locked` is true for either rule. onboarding-api's `PUT /entity/{id}` keeps the same rule.
   - A failed save is a 500 and changes nothing.
   - `?xero_conflict=` names the company holding the organisation; "move it here" is offered only in
     development.
@@ -392,8 +398,10 @@ not issue before exchanging the code. Two more changes from Flask:
   `/Organisation` call; no base currency fails the connect like no year end. `currency_refusal`
   then refuses (grant handed back, nothing written) with what to change - Minty never switches the
   currency, and Xero can't change a base currency: "{org} uses USD in Xero, but {company} uses HKD
-  in Minty, so it wasn't connected. Change the entity's currency to USD in Settings, under General,
-  or connect a Xero organisation that uses HKD." A company with no currency is told to choose one.
+  in Minty, so it wasn't connected. Connect a Xero organisation that uses HKD." - past onboarding the
+  currency is fixed (2026-12-09); a company still `onboarding` is told instead "Change the entity's
+  currency to USD in Settings, under General, or connect a Xero organisation that uses HKD." (the
+  wizard writes its own step 1 sentence). A company with no currency is told to choose one.
   Connect and reconnect flash the sentence as category `dialog` (`hub/notices.py` keeps it), which
   minty-web draws as a one-button modal (`NoticeDialog`) instead of a 4 s toast; the wizard gets `xero=currency&xero_currency=USD&
   expected_currency=HKD&org=…` (no currency there is `xero=cancelled`: the wizard asks for one at
