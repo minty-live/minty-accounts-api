@@ -5,13 +5,14 @@ Flask retirement, 2026-11-06): it is plain Python, and Flask and this service re
 
 A MANIFEST, NOT THE DOCUMENTS
 -----------------------------
-The documents themselves left this app on 2026-10-12. The `.md` files, the
-Markdown renderer and the public pages now live in **minty-web**
-(`minty-web/lib/legal/`, served at `/terms` and `/privacy`), which is where
+The documents themselves left this app on 2026-10-12 (for minty-web), and since
+2026-12-09 the `.md` files, the Markdown renderer and the registry live in
+**@minty/shared** (minty-shared-ts `src/legal/`, v0.57), which minty-web and
+minty-www both read; the Legal centre on www.dailyminty.com/legal is where
 anyone reads them. What stays here is the table below: which versions exist,
 when each took effect, and what each one's SHA-256 is.
 
-The split: **this app names the version; minty-web supplies the text.** This
+The split: **this app names the version; @minty/shared supplies the text.** This
 side owns the record (`terms_consent`) and therefore has to own the version a
 consent row may name, and the fingerprint stamped into it. If both apps decided
 which version was live, a deploy skew would refuse sign-ups.
@@ -28,19 +29,19 @@ The hash is taken over the `.md`, never a PDF: PDF writers embed a creation
 timestamp, so building the same PDF twice yields two different fingerprints.
 It is computed over text normalised to `\\n` endings with trailing whitespace
 stripped and one trailing newline — part of the definition of the fingerprint,
-not an implementation detail, and minty-web's
-`lib/legal/registry.server.ts::normalise` is the same function. It must not
+not an implementation detail, and minty-shared-ts's
+`src/legal/registry.ts::normalise` is the same function. It must not
 change once anything is published.
 
 KEEPING THE TWO IN STEP
 -----------------------
-`MANIFEST` and minty-web's `PINNED_HASHES` are the same table, and a version
+`MANIFEST` and minty-shared-ts's `PINNED_HASHES` are the same table, and a version
 added or repinned in one must be changed in the other in the same breath.
 `verify_manifest()` can no longer check a hash against a file — there is no
 file here any more. What catches a divergence:
 
-  1. minty-web's `lib/legal/__tests__/registry.test.ts` — re-hashes every `.md`
-     and holds `c90a335e…` as a frozen literal.
+  1. minty-shared-ts's `src/legal/__tests__/registry.test.ts` — re-hashes every
+     `.md` and holds the pins as frozen literals.
   2. `tests/test_legal_manifest.py` — this table's invariants.
   3. `manifest_problems()` at startup — the Terms gate refuses to start on a
      live version with no manifest entry, or a Terms version with no fingerprint.
@@ -76,8 +77,8 @@ DB_DOCUMENT = {TERMS: "terms", PRIVACY: "privacy", BETA_TRANSITION: "beta_transi
 # mechanism for a Terms revamp, so change it only for meaningful revisions.
 # A typo fix gets a new file and leaves this alone.
 #
-# minty-web has the same two settings, for which version the Legal centre
-# shows (its `/api/legal/<kind>/current`). Change them together — this one
+# @minty/shared has the same two settings, for which version the Legal centre
+# shows (its `current`). Change them together — this one
 # decides which version a consent row may name, and a skew means nobody can
 # agree (`/api/me/terms/accept` answers 409 `document_mismatch` rather than
 # record an agreement to wording nobody read).
@@ -111,8 +112,8 @@ MARKETING_SCOPE = "email"
 # the one switch for every development-only feature (owner, 2026-11-20; it
 # replaced LEGAL_SHOW_DRAFT_BANNER), so production never shows it. The live
 # 2026-11-28 pair is pinned and shows no banner anywhere; privacy/beta-1 (no
-# longer live) is a placeholder draft. minty-web's pages follow the same rule
-# (lib/legal/registry.server.ts).
+# longer live) is a placeholder draft. @minty/shared's registry follows the same
+# rule (minty-shared-ts src/legal/registry.ts).
 SHOW_DRAFT_BANNER = is_development()
 
 # Whether sign-up REFUSES to create an account without agreement.
@@ -165,12 +166,12 @@ class ManifestEntry:
 
 # Every published version. Per version:
 #
-#   sha256         the fingerprint of the normalised `.md` held by minty-web.
+#   sha256         the fingerprint of the normalised `.md` held by @minty/shared.
 #                  Mandatory for `terms`: it is the number recorded against a
 #                  consent, and a version with none could not be agreed to.
 #                  `privacy` may be None — no consent is ever recorded for the
-#                  Privacy Policy, and minty-web's own registry supplies the
-#                  fingerprint its `/privacy` page prints.
+#                  Privacy Policy, and @minty/shared's registry supplies the
+#                  fingerprint the Legal centre prints.
 #   effective_date exactly as printed in the document header (every surface
 #                  renders the string verbatim). None where a version has no
 #                  recorded date, and `GET /legal/current` reports null rather
@@ -180,14 +181,15 @@ class ManifestEntry:
 # terms/beta-1 was pinned on 2026-09-18, in the commit that filled the header
 # date and the §23 contact email and address. From here on its wording is
 # final: a change of any kind — even a typo — is a new file (`beta-2.md` in
-# minty-web), never an edit of the existing one, or every consent row pointing
+# minty-shared-ts), never an edit of the existing one, or every consent row pointing
 # at it looks tampered with.
 #
 # privacy/beta-1 is UNPINNED on purpose: it was a placeholder awaiting the
 # actual policy text (runbook open decision #1), which is privacy/2026-11-28.
 #
 # terms/2026-11-28 and privacy/2026-11-28 (the owner's documents of 28 Nov 2026)
-# were pinned on 2026-12-01 with minty-web's fingerprints.
+# were pinned on 2026-12-01 with minty-web's fingerprints (the files are
+# @minty/shared's since v0.57).
 # terms/2026-11-28 was re-pinned in place on 2026-12-08 (owner, dev period: the
 # Subscriber added); earlier test acceptances keep the old fingerprint.
 MANIFEST: dict[tuple[str, str], ManifestEntry] = {
@@ -219,7 +221,7 @@ MANIFEST: dict[tuple[str, str], ManifestEntry] = {
         effective_date="28 November 2026",
         is_pinned=True,
     ),
-    # minty-web's lib/legal/documents/beta-transition/2026-11-28.md, pinned 2026-12-02. No date in
+    # minty-shared-ts src/legal/documents/beta-transition/2026-11-28.md, pinned 2026-12-02. No date in
     # the text: the effective date is BETA_TRANSITION_EFFECTIVE_DATE.
     (BETA_TRANSITION, "2026-11-28"): ManifestEntry(
         kind=BETA_TRANSITION,
@@ -286,15 +288,15 @@ def manifest_problems() -> list[str]:
 def verify_manifest() -> list[str]:
     """:func:`manifest_problems`, logged at ERROR, plus a warning per unpinned (draft) version.
 
-    It CANNOT verify the wording — the files are minty-web's (see the module
-    docstring), and a document edited in place is caught by minty-web's tests
-    and by the stack e2e job, not here.
+    It CANNOT verify the wording — the files are @minty/shared's (see the module
+    docstring), and a document edited in place is caught by its tests and by
+    the stack e2e job, not here.
     """
     for (kind, version), entry in MANIFEST.items():
         if not entry.is_pinned:
             logger.warning(
                 f"Legal: {kind}/{version} is UNPINNED (draft). "
-                "Pin it here and in minty-web's lib/legal/registry.server.ts "
+                "Pin it here and in minty-shared-ts's src/legal/registry.ts "
                 "before this version is published."
             )
     problems = manifest_problems()
