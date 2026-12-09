@@ -66,6 +66,9 @@ CURRENCY_LOCKED = ("This entity is connected to Xero, so its currency stays the 
                    "disconnect Xero first.")
 #: The owner, 2026-12-09: once onboarding ends the currency is fixed (a company with none may set it once).
 CURRENCY_FIXED = "This entity's currency can't be changed once setup is finished."
+#: The user, 2026-12-09: not offered where GDPR or a GDPR-like law applies - those country_info rows
+#: are inactive (minty-db patches/2026-12-09_country_availability.sql); onboarding-api says the same.
+COUNTRY_UNAVAILABLE = "Minty isn't available in that country yet."
 
 
 def currency_fixed(org: Entity) -> bool:
@@ -467,6 +470,8 @@ def _save_integration(request: HttpRequest, user: User, entity_id: str, data: di
     country = CountryInfo.objects.filter(country_code=country_code).first() if country_code else None
     if country_code and country is None:
         return refuse(request, "Pick one of the countries offered.", 422)
+    if country is not None and not country.is_active and country.country_code != org.country_code:
+        return refuse(request, COUNTRY_UNAVAILABLE, 422)
     currency = CurrencyInfo.objects.filter(id=currency_id).first() if currency_id and _uuid(currency_id) else None
     if currency_id and currency is None:
         return refuse(request, "Pick one of the currencies offered.", 422)

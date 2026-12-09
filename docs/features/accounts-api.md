@@ -280,6 +280,9 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   never asks.
 - **Entity & Integration.**
   - The name, country and currency, with the active countries and currencies to pick from.
+    An inactive country - where Minty is not offered: the EU, the EEA, the UK and their
+    territories, Switzerland (the user, 2026-12-09) - is refused 422 "Minty isn't available in that
+    country yet." (`COUNTRY_UNAVAILABLE`), unless it is the company's own country sent back.
   - The Xero state, checked live against Xero's `/connections` with the connector's token from this
     service's own token service. The organisation name is filled in when missing.
   - A save renames the company (admins only; names need not be unique, owner 2026-11-16; 422 sentences), and sets

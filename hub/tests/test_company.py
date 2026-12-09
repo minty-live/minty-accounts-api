@@ -708,6 +708,29 @@ def test_a_company_with_no_currency_may_set_one_once(shop, singapore):
     assert (resp.status_code, resp.json()) == (409, {"error": company.CURRENCY_FIXED})
 
 
+@pytest.fixture
+def britain(shop):
+    """A country Minty is not offered in (the user, 2026-12-09: no GDPR countries)."""
+    return CountryInfo.objects.create(country_code="GB", alpha3_code="GBR", country_name_en="United Kingdom",
+                                      is_active=False, display_order=999)
+
+
+def test_a_country_minty_is_not_offered_in_is_refused(shop, britain):
+    resp = integration(shop["admin"], shop["entity"], {"country_code": "GB"})
+    assert (resp.status_code, resp.json()) == (422, {"error": company.COUNTRY_UNAVAILABLE})
+    assert company.COUNTRY_UNAVAILABLE == "Minty isn't available in that country yet."
+    assert Entity.objects.get(id=shop["entity"].id).country_code == "HK"
+    assert "GB" not in [c["code"] for c in integration(shop["admin"], shop["entity"]).json()["countries"]]
+
+
+def test_an_entity_already_in_such_a_country_keeps_it_and_may_resend_it(shop, britain):
+    Entity.objects.filter(id=shop["entity"].id).update(country_code="GB")
+    page = integration(shop["admin"], shop["entity"]).json()
+    assert "GB" in [c["code"] for c in page["countries"]]  # its own country stays on its list
+    saved = integration(shop["admin"], shop["entity"], {"country_code": "GB", "name": "Renamed"})
+    assert saved.status_code == 200, saved.json()
+
+
 def test_a_failed_save_is_a_500_and_changes_nothing(shop, singapore, monkeypatch):
     def broken(entity_id, currency_id):
         raise RuntimeError("boom")
