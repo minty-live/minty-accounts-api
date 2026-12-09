@@ -2,8 +2,8 @@
 ``services/profile.py`` (Phase 5 of the Flask retirement, 2026-11-06). minty-web, the payments app
 and Petty Cash read it through the shared sidebar; onboarding-api forwards to it.
 
-``user.can_view_subscriptions`` says whether the sidebar offers Manage subscriptions (admins,
-accountants and subscribers; 2026-11-12).
+``user.can_view_subscriptions`` says whether the sidebar offers Manage subscriptions (every member,
+cashier and up, and subscribers; 2026-12-09).
 
 ``?entity=<id>`` names the company the profile was opened from: the answer then carries that
 company, the person's role and its modules (403 for one they may not see). ``PATCH {first_name?,
@@ -89,14 +89,15 @@ def entity_context(user: User, entity_id: str) -> dict | None:
 
 
 def can_view_subscriptions(user: User) -> bool:
-    """Whether the sidebar offers Manage subscriptions (owner, 2026-11-12): to every admin and
-    accountant of a company (approved membership), and to every subscriber - a payer on any
+    """Whether the sidebar offers Manage subscriptions: to every member of a company, cashier and
+    up (approved membership; the user, 2026-12-09, widening the owner's 2026-11-12 admins and
+    accountants), and to every subscriber - a payer on any
     module row, or (2026-11-13) the subscriber a live company names before billing is confirmed
     (``entities.subscriber_user_id``). The list itself is subscription-api's and applies the same
     rule per company; changing a row stays the subscriber's alone."""
     roles = (UserEntity.objects.filter(user_id=user.id, approved=True)
              .values_list("role", flat=True).distinct())
-    if any(role_at_least(role, "accountant") for role in roles):
+    if any(role_at_least(role, "cashier") for role in roles):
         return True
     if Entity.objects.filter(subscriber_user_id=user.id, archived_at__isnull=True).exists():
         return True

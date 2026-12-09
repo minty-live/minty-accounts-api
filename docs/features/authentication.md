@@ -258,8 +258,8 @@ The short id decides; the name is only for reading (`hub/addresses.py`):
   `hub/handoffs.py` and `hub/redirects.py` keep Flask's guards: signed in, a member (or
   superuser), the tab's permission, the module switched on. **A module switched off** (expired,
   cancelled, never started) on `/petty-cash`, `/payment-request` or `/handoff/petty-cash-web`
-  sends anyone who can see the company's subscription (accountant and up, `SUBSCRIPTION_VIEW`,
-  the list's own rule) to the company's Module & Subscription tab in minty-web
+  sends anyone who can see the company's subscription (accountant and up, `SUBSCRIPTION_VIEW`;
+  the list itself shows cashiers too since 2026-12-09) to the company's Module & Subscription tab in minty-web
   (`/entity/<shortid>/<name>/settings/modules`, `_module_off`; owner, 2026-12-04 - Manage
   Subscriptions' row since 2026-11-19 before that); below accountant it is still the warning back
   to the list, which for an ended trial says "This entity's free trial of Petty Cash has ended. Ask

@@ -88,15 +88,18 @@ def _pays_for(person, entity):
     ("accountant", True, False, True),
     ("admin", True, False, True),
     ("super_admin", True, False, True),
-    ("shop_manager", True, False, False),
-    ("cashier", True, False, False),
+    ("shop_manager", True, False, True),
+    ("cashier", True, False, True),
     ("cashier", True, True, True),
+    ("entity_base", True, False, False),
+    ("entity_base", True, True, True),
     ("accountant", False, False, False),
     (None, True, True, True),
 ])
-def test_manage_subscriptions_is_for_admins_accountants_and_subscribers(db, role, approved, pays, expected):
-    """The sidebar's Manage subscriptions item (owner, 2026-11-12): every admin and accountant
-    sees it, and every subscriber; nobody else."""
+def test_manage_subscriptions_is_for_members_and_subscribers(db, role, approved, pays, expected):
+    """The sidebar's Manage subscriptions item (the user, 2026-12-09, widening the owner's
+    2026-11-12 admins-and-accountants): every approved member, cashier and up, sees it, and every
+    subscriber; nobody else."""
     me = make_user()
     entity = acme(me, role=role, approved=approved) if role else acme()
     if pays:
@@ -106,9 +109,10 @@ def test_manage_subscriptions_is_for_admins_accountants_and_subscribers(db, role
 
 def test_a_designated_subscriber_is_offered_manage_subscriptions(db):
     """Owner, 2026-11-13: a company's subscriber before billing is confirmed (its creator, or
-    whoever it was handed to) is offered the item even as a cashier; an archived company's not."""
+    whoever it was handed to) is offered the item even as a member with no role; an archived
+    company's not."""
     me = make_user()
-    entity = acme(me, role="cashier")
+    entity = acme(me, role="entity_base")
     assert call("get", "/api/me/profile", me).json()["user"]["can_view_subscriptions"] is False
 
     Entity.objects.filter(id=entity.id).update(subscriber_user_id=me.id)

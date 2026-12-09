@@ -271,8 +271,8 @@ def _to_setup(request: HttpRequest, user: User, org: Entity) -> HttpResponse:
 
 def _module_off(request: HttpRequest, user: User, entity_id, otherwise: Callable[[], HttpResponse]) -> HttpResponse:
     """A module switched off (expired, cancelled, never started): someone who can see the company's
-    subscription (accountant and up - the list's own rule) lands on the company's Module &
-    Subscription tab in minty-web (owner, 2026-12-04; was Manage Subscriptions' row since 11-19),
+    subscription (accountant and up; the list itself shows cashiers too since 2026-12-09) lands on
+    the company's Module & Subscription tab in minty-web (owner, 2026-12-04; was Manage Subscriptions' row since 11-19),
     where an ended trial says "Trial Expired" beside Activate Subscription; anyone else gets
     ``otherwise()`` (called only then, so its warning is never flashed for a redirect)."""
     org = _entity(entity_id)
