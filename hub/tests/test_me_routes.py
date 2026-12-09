@@ -131,7 +131,7 @@ def test_a_company_the_person_may_not_see_is_refused(db, which):
     entity = acme(make_user("other@test.com")) if which == "stranger" else acme(me, approved=False)
     target = {"not-a-uuid": "nope", "missing": str(uuid.uuid4())}.get(which, str(entity.id))
     resp = call("get", "/api/me/profile", me, entity=target)
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that company."})
+    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that entity."})
 
 
 def test_a_superuser_sees_any_company_without_a_role(db):
@@ -311,7 +311,7 @@ def test_the_company_it_was_opened_from_is_named_and_another_refused(db, inbox):
     assert call("post", "/api/me/contact", me, {**MESSAGE, "entity": str(mine.id)}).status_code == 200
     assert "Acme Shop" in mail.outbox[0].body
     resp = call("post", "/api/me/contact", me, {**MESSAGE, "entity": str(theirs.id)})
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that company."})
+    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that entity."})
 
 
 @pytest.mark.parametrize("change, field", [({"name": ""}, "name"), ({"email": "nope"}, "email"),

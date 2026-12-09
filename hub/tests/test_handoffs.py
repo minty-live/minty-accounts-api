@@ -393,7 +393,7 @@ def test_a_trial_past_its_end_tells_a_cashier_it_ended(shop):
     from hub.notices import read_notices
 
     assert read_notices(flashed) == [{"category": "warning", "message": (
-        "This company's free trial of Petty Cash has ended. Ask an admin to subscribe in Module & Subscription.")}]
+        "This entity's free trial of Petty Cash has ended. Ask an admin to subscribe in Module & Subscription.")}]
 
 
 def test_a_trial_with_a_payer_past_its_end_waits_for_the_pass(shop):

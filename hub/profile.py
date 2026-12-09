@@ -191,5 +191,5 @@ def my_profile(request: HttpRequest) -> HttpResponse:
     if entity_id:
         entity = entity_context(user, entity_id)
         if entity is None:
-            return refuse(request, "You don't have access to that company.", 403)
+            return refuse(request, "You don't have access to that entity.", 403)
     return respond(request, profile_payload(user, entity))

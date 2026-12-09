@@ -262,7 +262,7 @@ The short id decides; the name is only for reading (`hub/addresses.py`):
   the list's own rule) to the company's Module & Subscription tab in minty-web
   (`/entity/<shortid>/<name>/settings/modules`, `_module_off`; owner, 2026-12-04 - Manage
   Subscriptions' row since 2026-11-19 before that); below accountant it is still the warning back
-  to the list, which for an ended trial says "This company's free trial of Petty Cash has ended. Ask
+  to the list, which for an ended trial says "This entity's free trial of Petty Cash has ended. Ask
   an admin to subscribe in Module & Subscription." (`module_off_warning`). **A free trial past
   `trial_end` is already off** (`module_enabled`, and the entity list's `modules`;
   `hub/module_trials.py` over `minty_shared.trials`, 2026-12-04): subscription-api's hourly

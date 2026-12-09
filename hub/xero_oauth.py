@@ -68,7 +68,7 @@ CONNECT_SCOPE = ("openid profile email offline_access accounting.settings accoun
 NO_ACCESS = "Hmm, it looks like you don't have permission to look there."
 SEVERAL_UNCLAIMED_ORGS = (
     "Xero didn't say which organisation you picked, and this Xero login has more than one linked to Minty. "
-    "In Xero, disconnect Minty from the organisations this company won't use, then connect again.")
+    "In Xero, disconnect Minty from the organisations this entity won't use, then connect again.")
 CONNECT_FAILED = "I couldn't connect that to Xero. Mind trying again?"
 RECONNECT_FAILED = "I couldn't reconnect that to Xero, so it's still disconnected. Mind trying again?"
 SIGN_IN_FAILED = "I couldn't get you in with that Xero account. Mind trying again?"
@@ -315,11 +315,11 @@ def _refuse_conflict(request: HttpRequest, conflict: Entity, user: User) -> dict
     can_move = bool(settings.DEVELOPMENT) and has_permission(user, Permission.XERO_SETTINGS_UPDATE, str(conflict.id))
     if can_move:
         flash(request, f"This Xero organisation is already connected to \"{conflict.name}\". A Xero organisation can "
-                       "only be linked to one company at a time — move it here, or connect a different organisation.",
+                       "only be linked to one entity at a time — move it here, or connect a different organisation.",
               "danger")
     else:
         flash(request, f"This Xero organisation is already connected to \"{conflict.name}\". A Xero organisation can "
-                       "only be linked to one company at a time. " + held_elsewhere_sentence(conflict.name), "danger")
+                       "only be linked to one entity at a time. " + held_elsewhere_sentence(conflict.name), "danger")
     return {"token": sign_conflict(conflict.id, conflict.name, can_move), "can_move": can_move}
 
 

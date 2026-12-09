@@ -49,8 +49,8 @@ MAX_DAYS = 3650
 MAX_NOTE = 255
 
 ONLY_SUPPORT = "Only Minty support can manage AI allowances."
-NOT_FOUND = "I couldn't find that company."
-READ_NOT_FOUND = "I couldn't find that read. Close the company and open it again."
+NOT_FOUND = "I couldn't find that entity."
+READ_NOT_FOUND = "I couldn't find that read. Close the entity and open it again."
 GRANT_NOT_FOUND = "I couldn't find that grant."
 GRANT_ENDED = "This grant has already ended."
 READS_PAGE = 20
@@ -141,9 +141,9 @@ def ai_companies(request: HttpRequest) -> HttpResponse:
         try:
             ids_asked = [uuid.UUID(i) for i in wanted]
         except ValueError:
-            return refuse(request, "I couldn't read the companies asked for. Reload the page and try again.", 422)
+            return refuse(request, "I couldn't read the entities asked for. Reload the page and try again.", 422)
         if len(ids_asked) > MAX_IDS:
-            return refuse(request, f"Ask for {MAX_IDS} companies or fewer at a time.", 422)
+            return refuse(request, f"Ask for {MAX_IDS} entities or fewer at a time.", 422)
         companies = companies.filter(id__in=ids_asked)
     if query:
         companies = companies.filter(name__icontains=query)

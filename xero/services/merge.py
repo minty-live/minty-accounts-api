@@ -42,10 +42,10 @@ from xero.services import bill_text, sync, usage
 
 logger = logging.getLogger("minty-accounts-api")
 
-NOT_FOUND = "That isn't one of this company's {kind}s any more. Reload the list and try again."
+NOT_FOUND = "That isn't one of this entity's {kind}s any more. Reload the list and try again."
 TICK_TWO = "Tick at least two contacts to merge."
 KEEP_TICKED = "Choose the one to keep from the contacts you ticked."
-MERGE_IN_XERO = ("In Xero already: {names}. Your company is connected to Xero, so merge them in Xero first, and "
+MERGE_IN_XERO = ("In Xero already: {names}. Your entity is connected to Xero, so merge them in Xero first, and "
                  "Minty follows at the next sync.")
 #: Matching never merges (the user, 2026-11-25): the person merges the two contacts first.
 CONTACT_TAKEN = ("{name} already has that Xero contact. Merge the two in Settings first, or choose another "
@@ -170,7 +170,7 @@ def taken_by_archived(holder: XeroContactSync) -> str:
     return TAKEN_BY_ARCHIVED.format(name=holder.name)
 
 
-TAKEN_BY_ARCHIVED = ("That Xero contact belongs to {name}, which this company deleted. Add {name} back, or "
+TAKEN_BY_ARCHIVED = ("That Xero contact belongs to {name}, which this entity deleted. Add {name} back, or "
                      "choose another contact.")
 
 

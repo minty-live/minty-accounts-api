@@ -708,7 +708,7 @@ def test_no_financial_year_end_fails_the_connect_and_hands_the_grant_back(shop, 
 
 
 MISMATCH = ("Acme Ltd uses USD in Xero, but Olive & Vine uses HKD in Minty, so it wasn't connected. Change the "
-            "company's currency to USD in Settings, under General, or connect a Xero organisation that uses HKD.")
+            "entity's currency to USD in Settings, under General, or connect a Xero organisation that uses HKD.")
 
 
 def refused_and_handed_back(shop, xero):

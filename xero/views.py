@@ -151,7 +151,7 @@ def internal_contact_relink(request: HttpRequest, contact_id: str) -> HttpRespon
         body = json.loads(request.body or b"{}")
         entity_id, record = uuid.UUID(str(claims["entity_id"])), uuid.UUID(str(contact_id))
     except ValueError:
-        return JsonResponse({"error": "That contact isn't in this company. Reload the list and try again."},
+        return JsonResponse({"error": "That contact isn't in this entity. Reload the list and try again."},
                             status=400)
     guid, reason = (body or {}).get("xero_contact_id"), (body or {}).get("reason")
     if not isinstance(guid, str) or not guid.strip() or reason not in ("merged_in_xero", "user"):

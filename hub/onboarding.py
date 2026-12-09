@@ -299,7 +299,7 @@ def onboarding_xero_release(request: HttpRequest) -> HttpResponse:
     if early is not None:
         return early
     if not settings.DEVELOPMENT:
-        return _respond(request, {"error": "Moving a Xero organisation between companies isn't available. "
+        return _respond(request, {"error": "Moving a Xero organisation between entities isn't available. "
                                            + held_elsewhere_sentence(org.name)}, 403)
     if not org.xero_org_id or org.status == "disconnected":  # a kept organisation is no claim
         logger.info("onboarding release: entity %s already free", org.id)

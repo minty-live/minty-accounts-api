@@ -51,10 +51,10 @@ SCOPE = "company-chart"
 TIMEOUT = (5, 45)  # a Xero write rides inside
 UNAVAILABLE = "I couldn't reach the accounts just now. Mind trying again in a moment?"
 DENIED = {
-    "GET": "You don't have permission to see this company's accounts and contacts.",
+    "GET": "You don't have permission to see this entity's accounts and contacts.",
     "POST": "You don't have permission to add accounts and contacts here.",
-    "PATCH": "You don't have permission to change this company's accounts and contacts.",
-    "DELETE": "You don't have permission to delete this company's accounts and contacts.",
+    "PATCH": "You don't have permission to change this entity's accounts and contacts.",
+    "DELETE": "You don't have permission to delete this entity's accounts and contacts.",
 }
 NEEDS = {
     "GET": Permission.COA_VIEW,
@@ -134,7 +134,7 @@ def company_accounts(request: HttpRequest) -> HttpResponse:
 def company_account(request: HttpRequest, account_id: str) -> HttpResponse:
     account_id = _uuid(account_id)
     if account_id is None and request.method != "OPTIONS":
-        return refuse(request, "That account isn't in this company. Reload the list and try again.", 404)
+        return refuse(request, "That account isn't in this entity. Reload the list and try again.", 404)
     return _door(request, ("PATCH", "DELETE"), f"accounts/{account_id}")
 
 
@@ -145,7 +145,7 @@ def company_contacts(request: HttpRequest) -> HttpResponse:
 def company_contact(request: HttpRequest, contact_id: str) -> HttpResponse:
     contact_id = _uuid(contact_id)
     if contact_id is None and request.method != "OPTIONS":
-        return refuse(request, "That contact isn't in this company. Reload the list and try again.", 404)
+        return refuse(request, "That contact isn't in this entity. Reload the list and try again.", 404)
     # no DELETE: a contact is archived, never deleted (owner, 2026-12-02)
     return _door(request, ("PATCH",), f"contacts/{contact_id}")
 
@@ -153,8 +153,8 @@ def company_contact(request: HttpRequest, contact_id: str) -> HttpResponse:
 #: Archive takes a row off every picker - the delete right; restore brings one back - the add right
 #: (the user, 2026-11-27). Both are onboarding-api's (``chart.archive_*`` / ``chart.restore_*``).
 ARCHIVE = {
-    "archive": (Permission.COA_DELETE, "You don't have permission to archive this company's accounts and contacts."),
-    "restore": (Permission.COA_CREATE, "You don't have permission to restore this company's accounts and contacts."),
+    "archive": (Permission.COA_DELETE, "You don't have permission to archive this entity's accounts and contacts."),
+    "restore": (Permission.COA_CREATE, "You don't have permission to restore this entity's accounts and contacts."),
 }
 
 
@@ -164,7 +164,7 @@ def _archive_door(request: HttpRequest, kind: str, row_id: str, action: str) -> 
     row_id = _uuid(row_id)
     if row_id is None and request.method != "OPTIONS":
         what = "account" if kind == "accounts" else "contact"
-        return refuse(request, f"That {what} isn't in this company. Reload the list and try again.", 404)
+        return refuse(request, f"That {what} isn't in this entity. Reload the list and try again.", 404)
     permission, denied = ARCHIVE[action]
     early, user, entity_id = _open(request, permission, denied)
     if early is not None:
@@ -188,7 +188,7 @@ def company_contact_restore(request: HttpRequest, contact_id: str) -> HttpRespon
     return _archive_door(request, "contacts", contact_id, "restore")
 
 
-MERGE_DENIED = "You don't have permission to merge this company's contacts."
+MERGE_DENIED = "You don't have permission to merge this entity's contacts."
 PICK_ONE = "Choose which one to keep, then merge."
 
 

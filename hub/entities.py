@@ -187,13 +187,13 @@ def my_entities(request: HttpRequest) -> HttpResponse:
         entities = build_entity_list(user, archived)
     except Exception:
         logger.exception("Entity list API failed for user=%s", user.id)
-        return refuse(request, "Your companies didn't load. Mind trying again?", 500)
+        return refuse(request, "Your entities didn't load. Mind trying again?", 500)
     return respond(request, {"entities": entities, "is_superuser": superuser,
                              "notices": read_notices(request.GET.get("flash"))})
 
 
-STILL_PAID = "This company still has a paid subscription. Cancel its subscription first, then archive it."
-NO_SUBSCRIPTION_ANSWER = ("I couldn't check this company's subscription just now, so nothing was changed. "
+STILL_PAID = "This entity still has a paid subscription. Cancel its subscription first, then archive it."
+NO_SUBSCRIPTION_ANSWER = ("I couldn't check this entity's subscription just now, so nothing was changed. "
                           "Mind trying again in a moment?")
 
 
@@ -206,13 +206,13 @@ def _superuser_and_company(request: HttpRequest, entity_id: str, verb: str):
     if early is not None:
         return early, None, None
     if not is_superuser(user):
-        return refuse(request, f"Only Minty support can {verb} a company.", 403), None, None
+        return refuse(request, f"Only Minty support can {verb} an entity.", 403), None, None
     try:
         org = Entity.objects.filter(id=uuid.UUID(str(entity_id))).first()
     except ValueError:
         org = None
     if org is None:
-        return refuse(request, "I couldn't find that company.", 404), None, None
+        return refuse(request, "I couldn't find that entity.", 404), None, None
     return None, user, org
 
 

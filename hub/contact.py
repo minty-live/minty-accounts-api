@@ -85,8 +85,8 @@ FIELD = {
     "name_empty": "Your name is still empty. Add your name to continue.",
     "name_long": f"Your name is over {NAME_MAX} characters. Shorten it to {NAME_MAX} or fewer.",
     "email_empty": "The email is still empty. Add your email so we can reply.",
-    "company_empty": "The company is still empty. Add the company this is about.",
-    "company_long": f"The company is over {COMPANY_MAX} characters. Shorten it to {COMPANY_MAX} or fewer.",
+    "company_empty": "The entity is still empty. Add the entity this is about.",
+    "company_long": f"The entity is over {COMPANY_MAX} characters. Shorten it to {COMPANY_MAX} or fewer.",
     "topic": "No topic is picked yet. Pick the one closest to your question.",
     "message_empty": "The message is still empty. Tell us how we can help.",
     "message_long": f"The message is over {MESSAGE_MAX:,} characters. Shorten it to {MESSAGE_MAX:,} or fewer.",
@@ -96,7 +96,7 @@ FIELD = {
 }
 NOT_ALLOWED = "{name} can't be attached. Attach photos, PDFs, spreadsheets, CSV or Word files."
 EMPTY_FILE = "{name} is empty. Attach the file again."
-NO_ACCESS = "You don't have access to that company."
+NO_ACCESS = "You don't have access to that entity."
 HOUSE = "Something went wrong on our side. Please try again in a moment."
 
 _recent: dict[str, deque[float]] = defaultdict(deque)
@@ -208,7 +208,7 @@ def _body(request: HttpRequest) -> tuple[dict | None, list[UploadedFile]]:
 
 def _html(**fields) -> str:
     names = ", ".join(name for name, _, _ in fields["files"]) or "None"
-    rows = [("Name", fields["name"]), ("Email", fields["email"]), ("Company", fields["company"]),
+    rows = [("Name", fields["name"]), ("Email", fields["email"]), ("Entity", fields["company"]),
             ("Signed in as", fields["account"]), ("Opened from", fields["on_record"] or "-"), ("App", fields["app"]),
             ("Topic", fields["topic"]), ("Files", names)]
     cells = "".join(f"<tr><td style='padding:4px 12px 4px 0;color:#666'>{html.escape(k)}</td>"

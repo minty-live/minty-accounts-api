@@ -358,7 +358,7 @@ def currency_refusal(entity: Entity, facts: OrganisationFacts, org_name: str) ->
         return None
     xero = facts.base_currency
     return (f"{org_name or 'That Xero organisation'} uses {xero} in Xero, but {entity.name} uses {code} in Minty, "
-            f"so it wasn't connected. Change the company's currency to {xero} in Settings, under General, or connect "
+            f"so it wasn't connected. Change the entity's currency to {xero} in Settings, under General, or connect "
             f"a Xero organisation that uses {code}."), code
 
 

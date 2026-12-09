@@ -130,7 +130,7 @@ MODULE_NAMES = {MODULE_PETTY_CASH: "Petty Cash", MODULE_BILL: "Payment Request"}
 def module_off_warning(entity_id, code: str, otherwise: str) -> str:
     """The list's warning for a module that is off: its free trial ended, or ``otherwise``."""
     if module_trials.ended(entity_id, code):
-        return (f"This company's free trial of {MODULE_NAMES[code]} has ended. "
+        return (f"This entity's free trial of {MODULE_NAMES[code]} has ended. "
                 "Ask an admin to subscribe in Module & Subscription.")
     return otherwise
 
@@ -447,8 +447,8 @@ def handoff_petty_cash_web(request: HttpRequest) -> HttpResponse:
         return _to_setup(request, user, org)
     if not module_enabled(org.id, MODULE_PETTY_CASH):
         return _module_off(request, user, org.id, lambda: _to_list(request, module_off_warning(
-            org.id, MODULE_PETTY_CASH, "Petty Cash isn't switched on for this company yet - an admin can turn it on "
-                                       "in the company's modules."), "warning"))
+            org.id, MODULE_PETTY_CASH, "Petty Cash isn't switched on for this entity yet - an admin can turn it on "
+                                       "in the entity's modules."), "warning"))
     destination = safe_next(request.GET.get("next"), minty_web_company_path(org.id, "/petty-cash"))
     token = module_token(request, user.id, org.id, org.xero_org_id, _role(user, org.id),
                          module_enabled(org.id, MODULE_BILL), True)

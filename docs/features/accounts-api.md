@@ -392,7 +392,7 @@ not issue before exchanging the code. Two more changes from Flask:
   `/Organisation` call; no base currency fails the connect like no year end. `currency_refusal`
   then refuses (grant handed back, nothing written) with what to change - Minty never switches the
   currency, and Xero can't change a base currency: "{org} uses USD in Xero, but {company} uses HKD
-  in Minty, so it wasn't connected. Change the company's currency to USD in Settings, under General,
+  in Minty, so it wasn't connected. Change the entity's currency to USD in Settings, under General,
   or connect a Xero organisation that uses HKD." A company with no currency is told to choose one.
   Connect and reconnect flash the sentence as category `dialog` (`hub/notices.py` keeps it), which
   minty-web draws as a one-button modal (`NoticeDialog`) instead of a 4 s toast; the wizard gets `xero=currency&xero_currency=USD&
@@ -452,7 +452,7 @@ sync) and the Xero-optional CONTRACT rebuilds it as `('onboarding','live')`.
   the other APIs).
 - **Archive.** `POST /api/me/entities/<id>/archive`, **superusers only** (owner, 2026-11-10: a
   company's admins can't archive it; 403 otherwise; 404 for no such company). Archiving an
-  archived company keeps its first stamp. It is refused (409, "This company still has a paid
+  archived company keeps its first stamp. It is refused (409, "This entity still has a paid
   subscription. Cancel its subscription first, then archive it.") while minty-subscription-api's `entity_facts` lists any `paid_modules` (active or
   past due). A trial, or a cancellation running out its paid time, doesn't block. No answer, or an
   answer without `paid_modules`, archives nothing (503).

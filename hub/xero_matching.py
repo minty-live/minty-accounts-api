@@ -38,8 +38,8 @@ from xero.services.tokens import resolve_entity_access_token
 
 logger = logging.getLogger("minty-accounts-api")
 
-NO_VIEW = "You don't have permission to see this company's settings."
-NO_EDIT = "You don't have permission to connect this company to Xero."
+NO_VIEW = "You don't have permission to see this entity's settings."
+NO_EDIT = "You don't have permission to connect this entity to Xero."
 
 
 def _token(entity_id):

@@ -101,7 +101,7 @@ def test_no_token_no_company_and_someone_elses_company_are_refused(shop):
     assert call("get", "/api/me/company/users", shop["admin"], "not-a-uuid").status_code == 403
     stranger = make_user("stranger@test.com")
     resp = call("get", "/api/me/company/users", stranger, shop["entity"].id)
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that company."})
+    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have access to that entity."})
 
 
 # ---- Users ------------------------------------------------------------------------------------
@@ -142,7 +142,7 @@ def test_the_subscriber_tag_is_entities_subscriber_not_a_rank_or_the_payer(shop,
 
 def test_a_cashier_may_not_open_the_tab(shop):
     resp = call("get", "/api/me/company/users", shop["cashier"], shop["entity"].id)
-    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have permission to see this company's users."})
+    assert (resp.status_code, resp.json()) == (403, {"error": "You don't have permission to see this entity's users."})
 
 
 def test_a_role_change_is_the_role_only_and_checked_against_rank(shop):
@@ -228,7 +228,7 @@ def test_the_subscriber_keeps_admin_and_the_company_before_billing_is_confirmed(
     demotion = call("patch", f"/api/me/company/users/{second.id}", shop["admin"], entity.id, {"role": "cashier"})
     assert demotion.status_code == 409 and demotion.json()["error"].startswith("I can't take admin away from")
     removal = call("delete", f"/api/me/company/users/{second.id}", shop["admin"], entity.id)
-    assert removal.status_code == 409 and removal.json()["error"].startswith("I can't remove this company's subscriber")
+    assert removal.status_code == 409 and removal.json()["error"].startswith("I can't remove this entity's subscriber")
     assert UserEntity.objects.get(user_id=second.id, entity_id=entity.id).role == "admin"
     # themselves too: the subscriber hands it over first
     for method, body in (("delete", None), ("patch", {"role": "accountant"})):
@@ -651,7 +651,7 @@ def test_a_connected_company_keeps_its_currency(shop, singapore, monkeypatch):
     before = company_money(shop["entity"])
     resp = integration(shop["admin"], shop["entity"], {"currency_id": str(singapore.id)})
     assert (resp.status_code, resp.json()) == (409, {"error": company.CURRENCY_LOCKED})
-    assert company.CURRENCY_LOCKED == ("This company is connected to Xero, so its currency stays the same as "
+    assert company.CURRENCY_LOCKED == ("This entity is connected to Xero, so its currency stays the same as "
                                        "Xero's. To change it, disconnect Xero first.")
     assert company_money(shop["entity"]) == before
     # a country alone no longer brings its own currency; the same currency sent back is no change

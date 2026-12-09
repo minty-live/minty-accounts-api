@@ -57,12 +57,12 @@ from xero.services.tokens import resolve_entity_access_token
 logger = logging.getLogger("minty-accounts-api")
 
 SAVE_FAILED = "That didn't quite save. Mind trying again?"
-NO_COMPANY = "You don't have access to that company."
+NO_COMPANY = "You don't have access to that entity."
 #: The roles a person may be given here, in the dropdown's order.
 ASSIGNABLE = ("admin", "accountant", "shop_manager", "cashier")
 CONNECTIONS_URL = "https://api.xero.com/connections"
 #: The user, 2026-11-24: a company connected to Xero keeps Xero's currency (checked at connect).
-CURRENCY_LOCKED = ("This company is connected to Xero, so its currency stays the same as Xero's. To change it, "
+CURRENCY_LOCKED = ("This entity is connected to Xero, so its currency stays the same as Xero's. To change it, "
                    "disconnect Xero first.")
 
 
@@ -150,7 +150,7 @@ def _users_page(user: User, entity_id: str) -> dict:
 
 def company_users(request: HttpRequest) -> HttpResponse:
     early, user, entity_id = _open(request, Permission.USER_VIEW_ALL,
-                                   "You don't have permission to see this company's users.")
+                                   "You don't have permission to see this entity's users.")
     if early is not None:
         return early
     return respond(request, {**_users_page(user, entity_id), "notices": read_notices(request.GET.get("flash"))})
@@ -158,7 +158,7 @@ def company_users(request: HttpRequest) -> HttpResponse:
 
 def company_invite(request: HttpRequest) -> HttpResponse:
     early, user, entity_id = _open(request, Permission.USER_INVITE,
-                                   "You don't have permission to invite people to this company.")
+                                   "You don't have permission to invite people to this entity.")
     if early is not None:
         return early
     data = _body(request)
@@ -200,7 +200,7 @@ def _invitation_to_manage(request, user, entity_id, invitation_id, verb: str):
 
 def invitation_cancel(request: HttpRequest, invitation_id: str) -> HttpResponse:
     early, user, entity_id = _open(request, Permission.USER_INVITE,
-                                   "You don't have permission to manage this company's invitations.")
+                                   "You don't have permission to manage this entity's invitations.")
     if early is not None:
         return early
     early, inv = _invitation_to_manage(request, user, entity_id, invitation_id, "cancel")
@@ -215,7 +215,7 @@ def invitation_cancel(request: HttpRequest, invitation_id: str) -> HttpResponse:
 
 def invitation_resend(request: HttpRequest, invitation_id: str) -> HttpResponse:
     early, user, entity_id = _open(request, Permission.USER_INVITE,
-                                   "You don't have permission to manage this company's invitations.")
+                                   "You don't have permission to manage this entity's invitations.")
     if early is not None:
         return early
     early, inv = _invitation_to_manage(request, user, entity_id, invitation_id, "resend")
@@ -257,7 +257,7 @@ def _facts(entity_id: str) -> dict:
 def _not_payer(member_id: str, entity_id: str) -> None:
     """Removal: ANY row naming them as payer refuses (a split state fails closed)."""
     if member_id in (_facts(entity_id).get("payers") or []):
-        raise Refusal("I can't remove the person who pays for this company. "
+        raise Refusal("I can't remove the person who pays for this entity. "
                       "Move the subscription to someone else first.", 409)
 
 
@@ -277,7 +277,7 @@ def _not_pending_subscriber(member_id: str, entity_id: str) -> None:
         logger.warning("roles: could not check for a pending handover on %s; allowing the change", entity_id)
         return
     if nominee and nominee == member_id:
-        raise Refusal("This company's subscription is being handed over to them. "
+        raise Refusal("This entity's subscription is being handed over to them. "
                       "Cancel the handover first, then make the change.", 409)
 
 
@@ -292,7 +292,7 @@ def _not_last_admin(role: str, member_id: str, entity_id: str, action: str) -> N
                        .values_list("id", flat=True)}
         others = [row for row in others if str(row.user_id) not in deactivated]
     if not others:
-        raise Refusal(f"I can't {action} the only admin — this company would have nobody who can manage it. "
+        raise Refusal(f"I can't {action} the only admin — this entity would have nobody who can manage it. "
                       "Make someone else an admin first.", 409)
 
 
@@ -303,9 +303,9 @@ def _role_change_allowed(current: str, new: str, member_id: str, entity_id: str)
     _not_pending_subscriber(member_id, entity_id)
     payer = _facts(entity_id).get("payer")
     if payer and payer == member_id:
-        raise Refusal("I can't take admin away from the person who pays for this company. "
+        raise Refusal("I can't take admin away from the person who pays for this entity. "
                       "Move the subscription to someone else first.", 409)
-    _not_subscriber(member_id, entity_id, "take admin away from this company's subscriber")
+    _not_subscriber(member_id, entity_id, "take admin away from this entity's subscriber")
     _not_last_admin(current, member_id, entity_id, "demote")
 
 
@@ -315,8 +315,8 @@ def company_member(request: HttpRequest, member_id: str) -> HttpResponse:
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(
         request, Permission.USER_ROLE_DELETE if removing else Permission.USER_ROLE_ASSIGN,
-        "You don't have permission to remove people from this company." if removing
-        else "You don't have permission to change roles in this company.")
+        "You don't have permission to remove people from this entity." if removing
+        else "You don't have permission to change roles in this entity.")
     if early is not None:
         return early
     member_id = _uuid(member_id)
@@ -328,12 +328,12 @@ def company_member(request: HttpRequest, member_id: str) -> HttpResponse:
         if removing:
             _may_touch(user, current, entity_id)
             _not_payer(member_id, entity_id)
-            _not_subscriber(member_id, entity_id, "remove this company's subscriber")
+            _not_subscriber(member_id, entity_id, "remove this entity's subscriber")
             _not_last_admin(current, member_id, entity_id, "remove")
             _not_pending_subscriber(member_id, entity_id)
             UserEntity.objects.filter(user_id=member_id, entity_id=entity_id).delete()
             logger.info("hub member removed actor=%s entity=%s member=%s", user.id, entity_id, member_id)
-            return respond(request, {"message": "Removed from the company."})
+            return respond(request, {"message": "Removed from the entity."})
         new = str(_body(request).get("role") or "").strip().lower()
         if new not in ASSIGNABLE:
             return refuse(request, "Pick one of the roles offered.", 400)
@@ -445,7 +445,7 @@ def _save_integration(request: HttpRequest, user: User, entity_id: str, data: di
         name = str(data.get("name") or "").strip()
         if name != (org.name or ""):
             if not has_permission(user, Permission.ENTITY_RENAME, entity_id):
-                return refuse(request, "Only an admin can rename the company.", 403)
+                return refuse(request, "Only an admin can rename the entity.", 403)
             if not name:
                 return refuse(request, "I need a name for this entity before I can save it.", 422)
             if len(name) > 100:
@@ -490,7 +490,7 @@ def _save_integration(request: HttpRequest, user: User, entity_id: str, data: di
 def company_integration(request: HttpRequest) -> HttpResponse:
     if request.method == "PATCH":
         early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE,
-                                       "You don't have permission to change this company's settings.")
+                                       "You don't have permission to change this entity's settings.")
         if early is not None:
             return early
         refusal = _save_integration(request, user, entity_id, _body(request))
@@ -499,7 +499,7 @@ def company_integration(request: HttpRequest) -> HttpResponse:
         return respond(request, {**_integration_page(user, entity_id), "notices": [], "xero_conflict": None,
                                  "message": "Settings saved!"})
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_VIEW,
-                                   "You don't have permission to see this company's settings.")
+                                   "You don't have permission to see this entity's settings.")
     if early is not None:
         return early
     return respond(request, {**_integration_page(user, entity_id), "notices": read_notices(request.GET.get("flash")),
@@ -519,7 +519,7 @@ def company_xero_disconnect(request: HttpRequest) -> HttpResponse:
     if request.method not in ("POST", "OPTIONS"):
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE,
-                                   "You don't have permission to disconnect this company from Xero.")
+                                   "You don't have permission to disconnect this entity from Xero.")
     if early is not None:
         return early
     try:
@@ -527,7 +527,7 @@ def company_xero_disconnect(request: HttpRequest) -> HttpResponse:
     except Exception:
         logger.exception("Xero disconnect failed entity=%s actor=%s", entity_id, user.id)
         # The revoke at Xero may have gone through while the local save did not.
-        return refuse(request, "I couldn't finish disconnecting this company from Xero, so it may still show as "
+        return refuse(request, "I couldn't finish disconnecting this entity from Xero, so it may still show as "
                                "connected. Mind checking again before trying once more?", 502)
     logger.info("Xero disconnected entity=%s actor=%s", entity_id, user.id)
     return respond(request, {**_integration_page(user, entity_id), "notices": [], "xero_conflict": None,
@@ -544,21 +544,21 @@ def company_xero_release(request: HttpRequest) -> HttpResponse:
     if request.method not in ("POST", "OPTIONS"):
         return refuse(request, "Method not allowed", 405)
     early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE,
-                                   "You don't have permission to change this company's settings.")
+                                   "You don't have permission to change this entity's settings.")
     if early is not None:
         return early
     release_id = str(_body(request).get("entity_id") or "").strip()
     if not release_id:
-        return refuse(request, "I need to know which company to disconnect from Xero.", 422)
+        return refuse(request, "I need to know which entity to disconnect from Xero.", 422)
     if release_id == str(entity_id):
-        return refuse(request, "That company is the one you're connecting.", 422)
+        return refuse(request, "That entity is the one you're connecting.", 422)
     other = Entity.objects.filter(id=release_id).first() if _uuid(release_id) else None
     if other is None:
         return refuse(request, NO_COMPANY, 403)
     if not has_permission(user, Permission.XERO_SETTINGS_UPDATE, str(other.id)):
         return refuse(request, f"Only an accountant or admin of \"{other.name}\" can disconnect it from Xero.", 403)
     if not settings.DEVELOPMENT:
-        return refuse(request, "Moving a Xero organisation between companies isn't available. "
+        return refuse(request, "Moving a Xero organisation between entities isn't available. "
                       + held_elsewhere_sentence(other.name), 403)
     if not other.xero_org_id or other.status == "disconnected":  # a kept organisation is no claim
         logger.info("Xero release: entity=%s already free actor=%s", release_id, user.id)
