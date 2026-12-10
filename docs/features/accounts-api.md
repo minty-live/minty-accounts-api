@@ -515,6 +515,15 @@ pointing at nothing.
     the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`).
     Several accounts may pick one Xero account (the owner, 2026-12-09); a Xero BANK account another
     account picked is refused (409 `matching.BANK_TAKEN`).
+  - **One Xero account, one row, never split (the owner, 2026-12-10).** Accounts sharing a stored Xero
+    link - Xero still has it or not (a replaced chart) - are one row (`_groups`): its `account_id` is the
+    oldest account's (`created_at`, then id; it stands for the row's code, name and pick) and
+    `account_ids` lists them all; `total`/`matched`/`blocking` count rows. An account with no link is a
+    row of its own, so a first matching shows every account and the ones picked onto one Xero account
+    become one row from the next matching on. A pick for any member saves every member's
+    (`_group_of`); after the automatic picks `_align_groups` gives every member the main's, so a group
+    never finishes split. `held_by` names each group once. The history stays per account
+    (`account_change_log` `unlinked`/`linked`).
   - `PATCH .../contacts` `{contact_id | slot, xero_contact_id | null, new}`: one answer of the contacts step.
   - `POST .../refresh`: Xero's accounts and contacts again. `{"throttle": true}` (the page opening) skips
     Xero when the chart was read under `SETTINGS_READ_EVERY`; the GET adds `can_edit`.
@@ -543,7 +552,9 @@ pointing at nothing.
     step has an answer missing (`CONTACTS_UNMATCHED`).
   - **Each picked account takes Xero's link, Xero code, name and type IN PLACE**, so every reference stays.
     Its Minty code (`code`) stays beside the Xero code (`xero_code`; the user, 2026-11-24 - Minty Code +
-    Xero Code, minty-db v0.18 keeps the trigger from overwriting it).
+    Xero Code, minty-db v0.18 keeps the trigger from overwriting it). The page's rows (`read`, `read_one`)
+    show and order by the most recent code, Xero's once an account has one, else Minty's (`_shown_code`;
+    the user, 2026-12-10); the same-code pick still compares Minty's code.
   - **Its bill codes and bill lines follow.** It gets a Petty Cash module row if it had none (X2/X3's
     tick). Its bill code and every bill line on it, published ones included, follow: a line saved with
     only the old code gets the id, each line takes the account's code and name, and its bill the header
@@ -748,7 +759,8 @@ step, Try again, "map it now"); merging is the Settings Merge, or Minty followin
 - **One account mapped again (A3)**: `GET /api/me/company/xero/matching/account?account=<id>` (the row and
   the Xero accounts of its kind) and `POST {account_id, xero_account_id}` (`XERO_SETTINGS_UPDATE`;
   `matching.read_one` / `map_one`, through `_link`: Xero's code, name and type, the Minty code kept; no
-  records move, nothing in the merging table). Another active account may hold the same Xero account
+  records move, nothing in the merging table). It reads and moves the account's whole group - every
+  account sharing its Xero link (`_mapped_group`; 2026-12-10), the oldest shown. Another active account may hold the same Xero account
   (the owner, 2026-12-09); a Xero BANK account another active account holds: 409 `{error}` - choose a
   different one (`matching.BANK_TAKEN`). `matching.GONE_FROM_XERO` is the doc's sentence.
 - Tests: `hub/tests/test_company_merge.py`, `hub/tests/test_xero_matching.py` (A3), `xero/tests/test_sync.py`.

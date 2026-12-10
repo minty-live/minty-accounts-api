@@ -107,7 +107,7 @@ CLASS_OF = {
 }
 #: The matching page's groups (frame 3), in order.
 GROUPS = (
-    ("cash_bank", "Cash & bank"),
+    ("cash_bank", "Bank"),  # as the Chart of accounts card says (the user, 2026-12-10)
     ("sales", "Sales"),
     ("cost_of_sales", "Cost of what you sell"),
     ("running", "Running the business"),
@@ -622,6 +622,62 @@ def read_contacts(entity: Entity) -> dict:
     }
 
 
+def _main_key(account: AccountInfo):
+    """The group's main comes first: the oldest account (Petty Cash's and Payment Request's rule)."""
+    return (account.created_at is None, account.created_at or 0, str(account.id))
+
+
+def _groups(accounts) -> list[list[AccountInfo]]:
+    """The matching's rows (the owner, 2026-12-10): accounts sharing a stored Xero link - Xero still
+    has it or not - are one group for good, never split; an account with no link is a group of its
+    own. Groups keep the first member's place in ``accounts``; each group's main is first."""
+    by_link: dict = {}
+    out: list[list[AccountInfo]] = []
+    for account in accounts:
+        link = account.xero_account_id or ""
+        if link and link in by_link:
+            by_link[link].append(account)
+            continue
+        group = [account]
+        out.append(group)
+        if link:
+            by_link[link] = group
+    for group in out:
+        group.sort(key=_main_key)
+    return out
+
+
+def _group_of(scope, account: AccountInfo) -> list[AccountInfo]:
+    """``account``'s group within a matching's ``scope`` (a queryset), main first."""
+    if not account.xero_account_id:
+        return [account]
+    return sorted(scope.filter(xero_account_id=account.xero_account_id), key=_main_key) or [account]
+
+
+def _align_groups(entity_id, org, reason) -> int:
+    """Give every account of a group its main's pick (else the earliest pick any member has; none:
+    none), so a group never finishes split (the owner, 2026-12-10). Runs after the automatic picks,
+    which go account by account."""
+    drafts = {d.account_id: d for d in AccountMatchDraft.objects.filter(entity_id=entity_id)}
+    changed = 0
+    for group in _groups(scope_accounts(entity_id, org, reason)):
+        if len(group) < 2:
+            continue
+        lead = drafts.get(group[0].id) or min(
+            (drafts[a.id] for a in group if a.id in drafts), key=lambda d: (d.picked_at, str(d.account_id)),
+            default=None)
+        for account in group:
+            mine = drafts.get(account.id)
+            if lead is None or (mine is not None and mine.xero_account_id == lead.xero_account_id):
+                continue
+            AccountMatchDraft.objects.update_or_create(
+                account_id=account.id,
+                defaults={"entity_id": entity_id, "xero_account_id": lead.xero_account_id,
+                          "picked_by": lead.picked_by})
+            changed += 1
+    return changed
+
+
 def read(entity: Entity) -> dict:
     """The matching page (frame 3): the accounts still to match first, then the matched ones in their
     groups, each with its pick or suggestion, whether a record uses it, conflicts; the Xero accounts to
@@ -630,22 +686,24 @@ def read(entity: Entity) -> dict:
     copies = _copies(entity.id, org) if org else []
     by_id = {c.id: c for c in copies}
     accounts = sorted(scope_accounts(entity.id, org, entity.xero_matching),
-                      key=lambda a: ([k for k, _t in GROUPS].index(_group(_minty_type(a))), _code(a), a.name or ""))
+                      key=lambda a: ([k for k, _t in GROUPS].index(_group(_minty_type(a))), _shown_code(a), a.name or ""))
     in_scope = {a.id for a in accounts}
     drafts = {d.account_id: d for d in AccountMatchDraft.objects.filter(entity_id=entity.id)
               if d.account_id in in_scope}
     holder: dict = {}  # each Xero account's picks: several may share one, a bank one only
     for d in sorted(drafts.values(), key=lambda d: (d.picked_at, str(d.account_id))):
         holder.setdefault(d.xero_account_id, []).append(d.account_id)
-    names_of = {a.id: a.name for a in accounts}
+    rows_of = _groups(accounts)
+    main_of = {a.id: group[0] for group in rows_of for a in group}
     used = usage.used_account_ids(entity.id)
     titles = dict(GROUPS)
     unmatched: list = []
     groups = {key: [] for key, _title in GROUPS}
     matched = guessed = 0
-    for account in accounts:
+    for members in rows_of:
+        account = members[0]  # the group's main: its pick, name and code stand for the row
         account_type = _minty_type(account)
-        draft = drafts.get(account.id)
+        draft = drafts.get(account.id) or next((drafts[a.id] for a in members if a.id in drafts), None)
         copy = by_id.get(draft.xero_account_id) if draft else None
         same_code = [c for c in copies if c.code and c.code == _code(account)]
         # Same code, another type: listed, never picked; the person decides (design doc §4 rule 2).
@@ -655,15 +713,17 @@ def read(entity: Entity) -> dict:
             suggestion = None  # another account has the bank: no suggesting what can't be picked
         row = {
             "account_id": str(account.id),
-            "code": _code(account),
+            # the accounts this row moves - one Xero account, one row (the owner, 2026-12-10)
+            "account_ids": [str(a.id) for a in members],
+            "code": _shown_code(account),  # the most recent code: Xero's, else Minty's (2026-12-10)
             "name": account.name,
             "type": account_type,
             "kind": "bank" if account_type == "bank" else _class(account_type),
             "group": titles[_group(account_type)],
-            "used": account.id in used,
+            "used": any(a.id in used for a in members),
             "system": bool(account.is_system),
             # changed in Minty while Xero was off: Xero's details win at Finish (the user, 2026-11-27)
-            "changed_offline": account.minty_changed_at is not None,
+            "changed_offline": any(a.minty_changed_at is not None for a in members),
             "pick": {"xero_account_id": str(copy.id), "auto": draft.picked_by is None,
                      "guess": _is_guess(account, copy, draft)} if copy else None,
             "suggestion": str(suggestion.id) if suggestion else None,
@@ -685,12 +745,13 @@ def read(entity: Entity) -> dict:
         "options": [{"id": str(c.id), "code": c.code or "", "name": c.name,
                      "kind": "bank" if _copy_type(c) == "bank" else _class(_copy_type(c)),
                      # the accounts that picked it (the owner, 2026-12-09: several may; a bank one only)
-                     "held_by": ", ".join(sorted(names_of[a] for a in holder.get(c.id, ()) if a in names_of)) or None,
+                     "held_by": ", ".join(sorted({main_of[a].name for a in holder.get(c.id, ()) if a in main_of}))
+                     or None,
                      "shareable": not _bank(c)} for c in copies],
         "matched": matched,
         # picks Minty made by name, for the person to check (``auto_fill``)
         "guessed": guessed,
-        "total": len(accounts),
+        "total": len(rows_of),
         "blocking": len(unmatched),
         "contacts": read_contacts(entity),
         "pending": {"accounts": accounts_pending(entity), "contacts": contacts_pending(entity),
@@ -730,6 +791,7 @@ def begin(entity_id, access_token, org, reason="first") -> None:
     Entity.objects.filter(id=entity_id).update(xero_matching=reason, status="disconnected")
     made = _prefill_links(entity_id, org, scope) + auto_pick(entity_id, org, reason)
     made += auto_fill(entity_id, org, reason)
+    _align_groups(entity_id, org, reason)
     _drop_stale_contact_drafts(entity_id, org, reason)
     _prefill_contact_links(entity_id, org, reason)
     auto_pick_contacts(entity_id, org, reason)
@@ -750,6 +812,7 @@ def start_change(entity_id) -> dict:
         AccountMatchDraft.objects.filter(entity_id=entity_id).delete()
         _prefill_links(entity_id, entity.xero_org_id, _active_accounts(entity_id))
         auto_fill(entity_id, entity.xero_org_id, "change")
+        _align_groups(entity_id, entity.xero_org_id, "change")
         Entity.objects.filter(id=entity_id).update(xero_matching="change")
         entity.xero_matching = "change"
     logger.info("xero matching: company %s is changing its matches", entity_id)
@@ -788,6 +851,7 @@ def sync_during_change(entity_id, accounts: list[dict], org) -> dict:
         held = frozenset(XeroAccount.objects.filter(id__in=list(picked)).values_list("xero_guid", flat=True))
         counts = sync.apply_accounts(entity_id, accounts, org, skip=held)
         counts["prefilled"] = _prefill_links(entity_id, org, _active_accounts(entity_id))
+        _align_groups(entity_id, org, "change")
     logger.info("xero sync: company %s is changing its matches; accounts %s", entity_id, counts)
     return counts
 
@@ -835,30 +899,35 @@ def _shares_cash_and_bank(entity_id, drafts: dict) -> bool:
 
 
 def pick(entity_id, account_id, xero_account_id, user_id) -> dict:
-    """Save (or, with no Xero account, clear) one account's pick."""
+    """Save (or, with no Xero account, clear) one row's pick: the account's and every account sharing
+    its Xero account (one row, never split - the owner, 2026-12-10)."""
     entity = _pending_entity(entity_id)
-    account = scope_accounts(entity_id, entity.xero_org_id, entity.xero_matching).filter(id=account_id).first()
+    scope = scope_accounts(entity_id, entity.xero_org_id, entity.xero_matching)
+    account = scope.filter(id=account_id).first()
     if account is None:
         raise Refused(NOT_OWN, 404)
+    members = _group_of(scope, account)
+    ids = {a.id for a in members}
     with transaction.atomic():
-        AccountMatchDraft.objects.filter(account_id=account.id).delete()
+        AccountMatchDraft.objects.filter(account_id__in=ids).delete()
         if xero_account_id:
             copy = XeroAccount.objects.filter(id=xero_account_id, entity_id=entity_id,
                                               xero_org_id=str(entity.xero_org_id), status="ACTIVE").first()
             if copy is None or not _fits(_minty_type(account), copy):
                 raise Refused(WRONG_KIND, 400)
             pair = _cash_and_bank(entity_id)
-            if account.id in pair and AccountMatchDraft.objects.filter(
-                    account_id__in=pair - {account.id}, xero_account_id=copy.id).exists():
+            if pair & ids and AccountMatchDraft.objects.filter(
+                    account_id__in=pair - ids, xero_account_id=copy.id).exists():
                 raise Refused(SAME_BANK, 400)
-            other = (AccountMatchDraft.objects.filter(entity_id=entity_id, xero_account_id=copy.id).first()
-                     if _bank(copy) else None)
+            other = (AccountMatchDraft.objects.filter(entity_id=entity_id, xero_account_id=copy.id)
+                     .exclude(account_id__in=ids).first() if _bank(copy) else None)
             if other is not None:
                 # several accounts may share a Xero account, a bank one only (the owner, 2026-12-09)
                 name = AccountInfo.objects.filter(id=other.account_id).values_list("name", flat=True).first()
                 raise Refused(BANK_TAKEN.format(other=name or "Another account"), 409)
-            AccountMatchDraft.objects.create(account_id=account.id, entity_id=entity_id, xero_account_id=copy.id,
-                                             picked_by=user_id)
+            AccountMatchDraft.objects.bulk_create(
+                [AccountMatchDraft(account_id=a.id, entity_id=entity_id, xero_account_id=copy.id, picked_by=user_id)
+                 for a in members])
     return read(entity)
 
 
@@ -929,6 +998,7 @@ def refresh(entity_id, access_token, *, throttle=False) -> dict:
     with transaction.atomic():
         _fill_copies(entity_id, access_token, entity.xero_org_id, raise_lost=True)
         auto_pick(entity_id, entity.xero_org_id, entity.xero_matching)
+        _align_groups(entity_id, entity.xero_org_id, entity.xero_matching)
         _drop_stale_contact_drafts(entity_id, entity.xero_org_id, entity.xero_matching)
         auto_pick_contacts(entity_id, entity.xero_org_id, entity.xero_matching)
     return read(entity)
@@ -1258,6 +1328,15 @@ class Taken(Refused):
         self.holder = holder
 
 
+def _mapped_group(entity_id, account: AccountInfo) -> list[AccountInfo]:
+    """``account`` and every account sharing its stored Xero link (the owner, 2026-12-10: one row,
+    never split), the oldest first."""
+    if not account.xero_account_id:
+        return [account]
+    return sorted(AccountInfo.objects.filter(entity_id=entity_id, xero_account_id=account.xero_account_id,
+                                             merged_into__isnull=True), key=_main_key)
+
+
 def _mappable(entity_id, account_id) -> AccountInfo:
     account = AccountInfo.objects.filter(entity_id=entity_id, id=account_id, merged_into__isnull=True).first()
     if account is None:
@@ -1268,18 +1347,21 @@ def _mappable(entity_id, account_id) -> AccountInfo:
 def read_one(entity: Entity, account_id) -> dict:
     """The one-account matching page (A3): the account, as the matching page draws a row, and the Xero
     accounts it can be mapped to."""
-    account = _mappable(entity.id, account_id)
+    members = _mapped_group(entity.id, _mappable(entity.id, account_id))
+    account = members[0]  # the group's main stands for the row; the save moves them all
     copies = _copies(entity.id, entity.xero_org_id) if entity.xero_org_id else []
     account_type = _minty_type(account)
+    used = usage.used_account_ids(entity.id)
     suggestion = _suggestion(account, copies)
     gone = bool(account.xero_account_id) and (account.status or "").upper() != "ACTIVE"
     return {
         "organisation": entity.xero_tenant_name,
         "gone_from_xero": gone,
         "message": GONE_FROM_XERO if gone else None,
-        "row": {"account_id": str(account.id), "code": _code(account), "name": account.name, "type": account_type,
+        "row": {"account_id": str(account.id), "account_ids": [str(a.id) for a in members],
+                "code": _shown_code(account), "name": account.name, "type": account_type,
                 "kind": "bank" if account_type == "bank" else _class(account_type),
-                "used": account.id in usage.used_account_ids(entity.id), "system": bool(account.is_system),
+                "used": any(a.id in used for a in members), "system": bool(account.is_system),
                 "group": dict(GROUPS)[_group(account_type)], "pick": None,
                 "suggestion": str(suggestion.id) if suggestion else None, "conflict": None},
         "options": [{"id": str(c.id), "code": c.code or "", "name": c.name,
@@ -1293,17 +1375,20 @@ def map_one(entity: Entity, account_id, copy_id, user_id) -> dict:
     merging table (A3). Raises ``Taken`` when another active account holds that Xero BANK account."""
     with transaction.atomic():
         sync.lock(entity.id)
-        account = _mappable(entity.id, account_id)
+        members = _mapped_group(entity.id, _mappable(entity.id, account_id))
+        account = members[0]
         copy = XeroAccount.objects.filter(entity_id=entity.id, xero_org_id=str(entity.xero_org_id or ""), id=copy_id,
                                           status="ACTIVE").first()
         if copy is None:
             raise Refused(NOT_A_XERO_ACCOUNT, 422)
         holder = (AccountInfo.objects.filter(entity_id=entity.id, xero_account_id=copy.xero_guid,
-                                             record_status="active").exclude(id=account.id).first()
+                                             record_status="active").exclude(id__in=[a.id for a in members]).first()
                   if _bank(copy) else None)
         if holder is not None:
             raise Taken(account, holder)
-        _link(entity.id, account, copy, uuid.uuid4(), user_id)
+        batch = uuid.uuid4()
+        for member in members:  # one Xero account, one row: the group moves together (2026-12-10)
+            _link(entity.id, member, copy, batch, user_id)
     logger.info("xero matching: company %s account %s mapped to Xero account %s", entity.id, account.id,
                 copy.xero_guid)
     return {"message": f"{account.name} now uses {copy.name} in Xero.", "account_id": str(account.id)}

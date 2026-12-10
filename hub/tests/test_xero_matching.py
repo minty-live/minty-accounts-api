@@ -158,6 +158,19 @@ def minty(shop, xero):
     return m
 
 
+@pytest.mark.django_db
+def test_a_matched_account_shows_its_xero_code_its_minty_code_kept(minty):
+    """The user, 2026-12-10: the matching page shows the most recent code - Xero's once an account
+    has one, else Minty's - while Minty's own code is never overwritten (2026-11-24)."""
+    rent = minty["rent"]
+    AccountInfo.objects.filter(id=rent.id).update(xero_code="4099007")
+    row = _rows(matching.read(minty["entity"]))["Rent"]
+    assert row["code"] == "4099007"
+    assert matching.read_one(minty["entity"], rent.id)["row"]["code"] == "4099007"
+    assert AccountInfo.objects.get(id=rent.id).code == "469", "Minty's code stays"
+    assert _rows(matching.read(minty["entity"]))["Licences"]["code"] == "6999", "no Xero code: Minty's"
+
+
 def _copy(guid):
     return XeroAccount.objects.get(xero_guid=guid, xero_org_id=ORG)
 
@@ -210,7 +223,7 @@ def test_a_connect_picks_same_code_and_type_only_and_reads_the_page(minty):
     # in their groups
     assert [g["key"] for g in body["groups"]] == ["unmatched", "running"]
     assert [(r["name"], r["group"]) for r in body["groups"][0]["rows"]] == [
-        ("Petty Cash", "Cash & bank"), ("Bank Account", "Cash & bank"), ("Online Sales", "Sales"),
+        ("Petty Cash", "Bank"), ("Bank Account", "Bank"), ("Online Sales", "Sales"),
         ("Cleaning Expense", "Running the business"), ("Salaries - Full Time", "Running the business"),
         ("Salaries - Part Time", "Running the business"), ("Licences", "Running the business"),
         ("Amount Due to Director", "Owed to the director")]
@@ -1496,3 +1509,103 @@ def test_finish_may_share_a_xero_account_an_account_outside_the_matching_uses(co
     assert done.status_code == 200, done.content
     assert AccountInfo.objects.get(id=connected["unused"].id).xero_account_id == "x-rent"
     assert AccountInfo.objects.get(id=rent.id).xero_account_id == "x-rent", "the used one keeps its link"
+
+
+# ---- one row per Xero account, never split (the owner, 2026-12-10) ------------------------------------
+# The owner's example: part time + full time on "salary", mpf, bonus; then bonus moves onto salary.
+# Here: wages_pt + wages_ft on x-wages (salary), rent on x-rent (mpf), unused on x-lic (bonus).
+
+
+def _shared_first_match(m):
+    for row, guid in (("petty", "x-pc"), ("bank", "x-bank"), ("wages_ft", "x-wages"), ("wages_pt", "x-wages"),
+                      ("rent", "x-rent"), ("sales", "x-sales"), ("director", "x-dir"), ("clean", "x-clean"),
+                      ("unused", "x-lic")):
+        assert _pick(m, row, guid).status_code == 200, row
+    _answer_slots(m)
+    assert call("post", BASE + "/finish", m["admin"], m["entity"].id).status_code == 200
+
+
+def _row_of(body, account_id):
+    return next(r for g in body["groups"] for r in g["rows"] if str(account_id) in r["account_ids"])
+
+
+def test_the_first_matching_shows_every_account_and_later_ones_one_row_per_xero_account(minty, xero):
+    entity, admin = minty["entity"], minty["admin"]
+    first = matching.read(Entity.objects.get(id=entity.id))
+    assert first["total"] == 9 and all(len(r["account_ids"]) == 1 for g in first["groups"] for r in g["rows"])
+
+    _shared_first_match(minty)
+    body = call("post", BASE + "/change", admin, entity.id).json()
+    assert body["total"] == 8 and body["matched"] == 8, "salary's two accounts are one row"
+    salary = _row_of(body, minty["wages_ft"].id)
+    assert sorted(salary["account_ids"]) == sorted([str(minty["wages_ft"].id), str(minty["wages_pt"].id)])
+    assert salary["account_id"] == str(min((minty["wages_ft"], minty["wages_pt"]),
+                                           key=lambda a: (a.created_at, str(a.id))).id), "the oldest is the main"
+    assert (salary["code"], salary["name"]) == ("477", "Wages and Salaries"), "only Xero's account shows"
+    held = {o["name"]: o["held_by"] for o in body["options"]}
+    assert held["Wages and Salaries"] == "Wages and Salaries", "the group is named once"
+
+    # bonus moves onto salary: one pick on bonus's row
+    lic = _row_of(body, minty["unused"].id)
+    moved = call("patch", BASE, admin, entity.id,
+                 {"account_id": lic["account_id"], "xero_account_id": str(_copy_in("x-wages").id)})
+    assert moved.status_code == 200, moved.content
+    batches_before = set(AccountChangeLog.objects.filter(entity_id=entity.id).values_list("batch_id", flat=True))
+    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
+    assert AccountInfo.objects.get(id=minty["unused"].id).xero_account_id == "x-wages"
+    log = AccountChangeLog.objects.filter(account_id=minty["unused"].id).exclude(batch_id__in=batches_before)
+    assert set(log.values_list("kind", "xero_guid")) >= {("unlinked", "x-lic")}, "the history keeps bonus"
+
+    body = call("post", BASE + "/change", admin, entity.id).json()
+    assert body["total"] == 7, "salary (3 accounts) and the rest"
+    assert len(_row_of(body, minty["unused"].id)["account_ids"]) == 3
+    assert "Subscriptions" in {o["name"] for o in body["options"]}, "Xero still has bonus: still pickable"
+
+
+def test_a_pick_moves_the_whole_group_and_finish_links_every_account(minty, xero):
+    entity, admin = minty["entity"], minty["admin"]
+    _shared_first_match(minty)
+    assert call("post", BASE + "/change", admin, entity.id).status_code == 200
+    assert _pick_in(minty, "wages_pt", "x-casual").status_code == 200, "any member's id picks for the group"
+    drafts = AccountMatchDraft.objects.filter(account_id__in=[minty["wages_ft"].id, minty["wages_pt"].id])
+    assert set(drafts.values_list("xero_account_id", flat=True)) == {_copy_in("x-casual").id} and drafts.count() == 2
+    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
+    assert set(AccountInfo.objects.filter(id__in=[minty["wages_ft"].id, minty["wages_pt"].id])
+               .values_list("xero_account_id", flat=True)) == {"x-casual"}
+
+
+def test_a_group_never_finishes_split_old_drafts_are_aligned_to_the_main(minty, xero):
+    entity, admin = minty["entity"], minty["admin"]
+    _shared_first_match(minty)
+    assert call("post", BASE + "/change", admin, entity.id).status_code == 200
+    main, other = sorted((minty["wages_ft"], minty["wages_pt"]), key=lambda a: (a.created_at, str(a.id)))
+    AccountMatchDraft.objects.filter(account_id=other.id).update(xero_account_id=_copy_in("x-casual").id)
+    matching._align_groups(entity.id, ORG, "change")
+    assert AccountMatchDraft.objects.get(account_id=other.id).xero_account_id == (
+        AccountMatchDraft.objects.get(account_id=main.id).xero_account_id) == _copy_in("x-wages").id
+
+
+def test_a_replaced_chart_shows_accounts_that_shared_a_gone_xero_account_as_one_row(minty, xero):
+    entity = minty["entity"]
+    _shared_first_match(minty)
+    Entity.objects.filter(id=entity.id).update(xero_publish_from=date(2026, 1, 1))
+    _replace_chart(minty, xero)
+    company = Entity.objects.get(id=entity.id)
+    reason = matching.needs_matching(company, ORG, access_token="tok")
+    assert reason == "chart_replaced"
+    with transaction.atomic():
+        matching.begin(entity.id, "tok", ORG, reason=reason)
+    body = matching.read(Entity.objects.get(id=entity.id))
+    assert body["total"] == 8
+    assert len(_row_of(body, minty["wages_pt"].id)["account_ids"]) == 2
+
+
+def test_mapping_one_account_again_moves_its_group(minty, xero):
+    entity = minty["entity"]
+    _shared_first_match(minty)
+    page = matching.read_one(Entity.objects.get(id=entity.id), minty["wages_pt"].id)
+    assert sorted(page["row"]["account_ids"]) == sorted([str(minty["wages_ft"].id), str(minty["wages_pt"].id)])
+    matching.map_one(Entity.objects.get(id=entity.id), minty["wages_pt"].id, _copy_in("x-casual").id,
+                     minty["admin"].id)
+    assert set(AccountInfo.objects.filter(id__in=[minty["wages_ft"].id, minty["wages_pt"].id])
+               .values_list("xero_account_id", flat=True)) == {"x-casual"}
