@@ -358,10 +358,11 @@ def _record(entity: Entity, user: User, grant: connect.Grant, tenant_id, tenant_
     automatic picks - and the company stays as it was (disconnected) until Finish. True then."""
     # Phase 3 (2026-11-12): a reconnect to another organisation, or one that finds accounts made in
     # Minty meanwhile, matches too - never the mirror, which deleted or archived what the new
-    # organisation lacked.
-    reason = matching.needs_matching(entity, tenant_id)
-    begins_matching = reason is not None
+    # organisation lacked. So does one whose chart no longer has a Xero account the company's
+    # accounts are on (the owner, 2026-12-09: ``chart_replaced``; Xero's chart is read to tell).
     with transaction.atomic():
+        reason = matching.needs_matching(entity, tenant_id, access_token=grant.access_token)
+        begins_matching = reason is not None
         if begins_matching:
             matching.begin(entity.id, grant.access_token, tenant_id, reason=reason)
         else:

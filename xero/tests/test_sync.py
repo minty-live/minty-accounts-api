@@ -716,3 +716,52 @@ def test_following_xero_merges_asks_at_most_so_many_contacts_a_run(company, xero
     _run(company)
 
     assert len([a for a, _ in xero.asked if a.startswith("c-")]) == 2
+
+
+def test_every_account_on_one_xero_account_follows_it(company, xero):
+    """The owner, 2026-12-09: several Minty accounts may share one Xero account. The sync refreshes
+    each of them (Xero's name and code), adds no row beside them, and when Xero drops the account each
+    goes as one would alone - the company's own archived, an unused Xero-made one deleted."""
+    xero.accounts = [acct("a-1", "429", "General")]
+    _run(company)
+    own = AccountInfo.objects.create(entity_id=company.id, code="6100", xero_code="429", name="General",
+                                     type="EXPENSE", xero_account_id="a-1", status="ACTIVE", source="user")
+    xero.accounts = [acct("a-1", "431", "General Costs")]
+
+    result = _run(company)
+
+    rows = AccountInfo.objects.filter(entity_id=company.id, xero_account_id="a-1")
+    assert rows.count() == 2, "no row added beside them"
+    assert set(rows.values_list("name", "xero_code")) == {("General Costs", "431")}
+    assert AccountInfo.objects.get(id=own.id).code == "6100", "its Minty code stays"
+    assert result["accounts"]["refreshed"] == 2
+
+    xero.accounts = [acct("a-2", "500", "Other")]
+    _run(company)
+    own.refresh_from_db()
+    assert own.status == "ARCHIVED"
+    assert not AccountInfo.objects.filter(entity_id=company.id, xero_account_id="a-1").exclude(id=own.id).exists()
+
+
+def test_a_replaced_account_two_rows_share_hands_its_settings_to_the_oldest(company, xero):
+    """The owner, 2026-12-09: two rows may share the replacing Xero account - the oldest takes over."""
+    from minty_db.models import EntityPettycashSettings
+
+    xero.accounts = [acct("old-exp", "429", "General")]
+    _run(company)
+    old = _accounts(company)["old-exp"]
+    EntityPettycashSettings.objects.create(entity_id=company.id, discrepancy_account_id=old.id)
+    first = AccountInfo.objects.create(entity_id=company.id, code="6100", xero_code="429", name="General",
+                                       type="EXPENSE", xero_account_id="new-exp", status="ACTIVE", source="user",
+                                       created_at=datetime.now(UTC) - timedelta(days=2))
+    AccountInfo.objects.create(entity_id=company.id, code="6110", xero_code="429", name="General", type="EXPENSE",
+                               xero_account_id="new-exp", status="ACTIVE", source="user")
+    from minty_db.models import Report, ReportExpense
+
+    report = Report.objects.create(entity_id=company.id, transaction_date="2026-12-01")
+    ReportExpense.objects.create(report_id=report.id, account_id=old.id, amount=1)  # used: archived, not deleted
+    xero.accounts = [acct("new-exp", "429", "General")]
+
+    _run(company)
+
+    assert EntityPettycashSettings.objects.get(entity_id=company.id).discrepancy_account_id == first.id

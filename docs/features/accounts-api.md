@@ -506,13 +506,15 @@ pointing at nothing.
   each Xero account once; only fitting accounts (a bank only to a bank, else the same class). An
   account nothing in Xero fits stays empty. A guess is `picked_by` NULL with neither the account's own
   link nor the same code and type; the person's pick (choosing an account, or Keep) replaces it.
-  - the Xero accounts to pick from, each with `held_by` (the account that has it);
+  - the Xero accounts to pick from, each with `held_by` (the accounts that picked it, their names
+    joined, A-Z) and `shareable` (false for a Xero BANK account: one account only);
   - `blocking` (accounts with no pick) and `contacts` (the contacts step, below).
 
   The other routes:
   - `PATCH` `{account_id, xero_account_id | null}`: one pick, saved at once. A bank only to a bank, else
     the same class. Daily closing's petty cash and bank are never one Xero account (`matching.SAME_BANK`).
-    A Xero account another account picked is refused (409 `matching.TAKEN_PICK`).
+    Several accounts may pick one Xero account (the owner, 2026-12-09); a Xero BANK account another
+    account picked is refused (409 `matching.BANK_TAKEN`).
   - `PATCH .../contacts` `{contact_id | slot, xero_contact_id | null, new}`: one answer of the contacts step.
   - `POST .../refresh`: Xero's accounts and contacts again. `{"throttle": true}` (the page opening) skips
     Xero when the chart was read under `SETTINGS_READ_EVERY`; the GET adds `can_edit`.
@@ -523,16 +525,20 @@ pointing at nothing.
     `raise_lost` → `sync.AccessLost`), and so is no Xero token at all (`NO_TOKEN`). Any other failure
     stays 502 "didn't send ... just now". Only matching asks for the 403: the connect's mirror and the
     syncs still read it as nothing read.
-- **Every account needs its own Xero account** (the user, 2026-11-24):
+- **Every account needs a Xero account** (the user, 2026-11-24):
   - Used or not, every account needs a match, so nothing is archived at Finish.
-  - Accounts are never merged, so two can't share a Xero account (`account_match_draft`'s
-    `uq_account_match_draft_xero`, minty-db v0.18).
+  - Accounts are never merged, but several may share one Xero account (the owner, 2026-12-09; minty-db
+    v0.28 dropped `uq_account_match_draft_xero`, `uq_account_entity_xero` and
+    `uq_account_active_xero_link`): each keeps its row, Minty code and records, and takes Xero's name,
+    type and code at Finish. A Xero BANK account takes one account only (`BANK_TAKEN`, `BANK_SHARED`;
+    petty cash and the bank are never one either, `SAME_BANK`). Minty's own guesses
+    (`auto_pick`/`auto_fill`) still give each Xero account once: sharing is the person's pick.
   - An account with no counterpart is added in Xero, then Refresh (Minty never creates accounts there, A1).
 - **Used** (`xero/services/usage.py`, owner 2026-11-11, extending the doc's Q8): an expense line, a bill
   line (by id, or by code on an older line), any daily-closing account, or an account combined into it.
   (A sales method named an account for a day, minty-db's unreleased v0.6; withdrawn the same day.)
 - **Finish = the replace**, one transaction.
-  - **Refused (409)** while any account has no pick (`UNMATCHED`), two share a Xero account (`SHARED`),
+  - **Refused (409)** while any account has no pick (`UNMATCHED`), two share a Xero BANK account (`BANK_SHARED`),
     a pick names a Xero account or contact that is gone, or one already linked here, or the contacts
     step has an answer missing (`CONTACTS_UNMATCHED`).
   - **Each picked account takes Xero's link, Xero code, name and type IN PLACE**, so every reference stays.
@@ -610,10 +616,19 @@ pointing at nothing.
   moves it to the new organisation, active again as A3's map does, and no report, bill or daily-closing
   account is left on the old organisation's. An archived account nothing uses stays out; if Minty made it, Finish lets go of its old Xero account
   and Xero code (`_let_go_of_old_links`, `account_change_log` `unlinked`; its Minty code stays), so one
-  brought back later is Minty's own, to be matched. Unused Xero-made rows are the sync's to delete. **Change matches**: `POST .../matching/change` (connected, `XERO_SETTINGS_UPDATE`)
+  brought back later is Minty's own, to be matched. Unused Xero-made rows are the sync's to delete.
+  **`chart_replaced`** (the owner, 2026-12-09: disconnected, the organisation's chart deleted and made
+  again in Xero, then a reconnect to the SAME organisation): the connect (`hub/xero_oauth._record`)
+  passes its token to `needs_matching`, which refreshes the Xero copies (`_fill_copies`; accounts Xero
+  no longer sends stay as `DELETED` copies - the old chart kept) and opens this matching when an account
+  `new_org` would ask is on a Xero account the chart no longer has (`_chart_replaced`). Scope, Finish
+  and `_let_go_of_old_links` are `new_org`'s (current = the organisation's ACTIVE copies); nothing is
+  mirrored, archived or deleted before Finish; `xero_publish_from` is kept. So the company's own
+  accounts, the old chart and the new chart are all kept, and each account's move is logged `unlinked`. **Change matches**: `POST .../matching/change` (connected, `XERO_SETTINGS_UPDATE`)
   prefills a pick per account; `POST .../matching/cancel` leaves it, nothing changed; the company stays
-  connected and publishing goes on. Finish relinks only what changed (two accounts may swap: the
-  changed ones let go of their Xero id first, as `uq_account_entity_xero` isn't deferrable), clears
+  connected and publishing goes on. Finish relinks only what changed (two accounts may swap or share;
+  each one leaving a Xero account logs it, `account_change_log` `unlinked` with the old organisation
+  and Xero id), clears
   the marker, resets `xero_publish_from` to today for `first`/`new_org` and keeps it for
   `new_accounts`/`change` (a record of when Finish ran, no longer a publish cut-off);
   a change asks no contacts (nothing created in Xero). Suppliers of another organisation are the
@@ -669,7 +684,8 @@ throttled the same way; Xero failing leaves the stored list, logged. Tests: `xer
 ## Merging contacts, relinking and mapping one account (the owner's decisions doc, 2026-11-19)
 
 The doc "Minty Xero Sync & Report Decisions" (claude.ai artifact HV37p5LpnzconZBJEUD31n) sets these.
-**Accounts are never merged (the user, 2026-11-24):** each matches its own Xero account; the account
+**Accounts are never merged (the user, 2026-11-24):** each keeps its own row, though several may share
+one Xero account (the owner, 2026-12-09; a Xero BANK account one only); the account
 Merge (route, `merge_accounts`, `combine_accounts`) is gone. Accounts merged before then keep
 `merged_into_id` and their merging-table rows, and every reader still follows them.
 
@@ -732,6 +748,7 @@ step, Try again, "map it now"); merging is the Settings Merge, or Minty followin
 - **One account mapped again (A3)**: `GET /api/me/company/xero/matching/account?account=<id>` (the row and
   the Xero accounts of its kind) and `POST {account_id, xero_account_id}` (`XERO_SETTINGS_UPDATE`;
   `matching.read_one` / `map_one`, through `_link`: Xero's code, name and type, the Minty code kept; no
-  records move, nothing in the merging table). Another active account holding that Xero account: 409
-  `{error}` - choose a different one (`matching.TAKEN`). `matching.GONE_FROM_XERO` is the doc's sentence.
+  records move, nothing in the merging table). Another active account may hold the same Xero account
+  (the owner, 2026-12-09); a Xero BANK account another active account holds: 409 `{error}` - choose a
+  different one (`matching.BANK_TAKEN`). `matching.GONE_FROM_XERO` is the doc's sentence.
 - Tests: `hub/tests/test_company_merge.py`, `hub/tests/test_xero_matching.py` (A3), `xero/tests/test_sync.py`.

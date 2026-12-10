@@ -55,7 +55,7 @@ from datetime import timedelta
 
 import requests
 from django.conf import settings
-from django.db import IntegrityError, connection, models, transaction
+from django.db import connection, models, transaction
 from django.utils import timezone
 from minty_db.models import (
     AccountChangeLog,
@@ -265,7 +265,7 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
                if r.source in MINTY_MADE and not r.xero_account_id and r.merged_into_id is None
                and r.record_status == "active"}
         used = usage.used_account_ids(entity_id)
-        kept = {}
+        kept: dict = {}  # Xero id -> its rows: several accounts may share one (the owner, 2026-12-09)
         renamed = []
         for row in rows:
             if not row.xero_account_id or row.merged_into_id is not None:
@@ -282,12 +282,12 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
                     row.delete()
                     counts["deleted"] += 1
                 continue
-            kept[row.xero_account_id] = row
+            kept.setdefault(row.xero_account_id, []).append(row)
         for account_id, account in snapshot.items():
-            row = kept.get(account_id)
-            if row is None and account_id in skip:
+            group = kept.get(account_id)
+            if group is None and account_id in skip:
                 continue
-            if row is None:
+            if group is None:
                 mine = own.pop((str(account.get("Code") or "").strip(), account.get("Type")), None)
                 if mine is not None:
                     before = (mine.xero_code, mine.name, mine.account_type)
@@ -297,52 +297,19 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
                     _log(entity_id, mine, "linked", before, batch, org)
                     counts["linked"] += 1
                     continue
-                try:
-                    with transaction.atomic():
-                        AccountInfo.objects.create(
-                            entity_id=entity_id, xero_account_id=account_id, status="ACTIVE",
-                            name=_trunc(account.get("Name", ""), 80) or "", type=_trunc(account.get("Type", ""), 50) or "",
-                            xero_code=_trunc(account.get("Code", ""), 50),
-                            class_type=_trunc(account.get("Class", ""), 50),
-                            bank_account_number=_trunc(account.get("BankAccountNumber", ""), 50),
-                            bank_account_type=_trunc(account.get("BankAccountType", ""), 50),
-                            description=_trunc(account.get("Description", ""), 255),
-                        )
-                    counts["added"] += 1
-                except IntegrityError:  # uq_account_entity_xero: a writer that skipped the lock
-                    logger.warning("xero sync: account %s already stored for company %s", account_id, entity_id)
+                AccountInfo.objects.create(
+                    entity_id=entity_id, xero_account_id=account_id, status="ACTIVE",
+                    name=_trunc(account.get("Name", ""), 80) or "", type=_trunc(account.get("Type", ""), 50) or "",
+                    xero_code=_trunc(account.get("Code", ""), 50),
+                    class_type=_trunc(account.get("Class", ""), 50),
+                    bank_account_number=_trunc(account.get("BankAccountNumber", ""), 50),
+                    bank_account_type=_trunc(account.get("BankAccountType", ""), 50),
+                    description=_trunc(account.get("Description", ""), 255),
+                )
+                counts["added"] += 1
                 continue
-            changed = []
-            if row.status != "ACTIVE" and _status(account) == "ACTIVE":
-                row.status = "ACTIVE"
-                changed.append("status")
-                counts["activated"] += 1
-            elif row.record_status == "archived" and row.status == "ACTIVE" and _status(account) == "ACTIVE":
-                # archived in Minty while Xero was off (Minty's mark, Xero's status untouched): once
-                # connected the chart is Xero's, so it comes back - in the pickers again (the user, 2026-11-27)
-                row.record_status = "active"
-                changed.append("record_status")
-                counts["activated"] += 1
-                EntityAccountXero.objects.filter(account_id=row.id).update(is_active=True)
-                AccountModule.objects.filter(account_id=row.id).update(is_active=True)
-                EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id=row.xero_account_id).update(
-                    is_active=True, is_deleted=False)
-            code = str(account.get("Code") or "").strip()
-            before = (row.xero_code, row.name, row.account_type)
-            if account.get("Type") not in COA_EXCLUDED_TYPES and code:
-                # cut to what Minty holds: Xero's names run to 150 (a long one failed the whole sync)
-                for field, value in (("name", _trunc(account.get("Name", row.name), 80) or row.name),
-                                     ("type", _trunc(account.get("Type", row.type), 50) or row.type),
-                                     ("xero_code", _trunc(code, 50))):
-                    if getattr(row, field) != value:
-                        setattr(row, field, value)
-                        changed.append(field)
-            if changed:
-                row.save(update_fields=sorted(set(changed)))
-                if set(changed) - {"status", "record_status"}:
-                    _log(entity_id, row, "overwritten", before, batch, org)
-                    counts["refreshed"] += 1
-                    renamed.append(row.id)
+            for row in group:
+                _refresh_row(entity_id, row, account, counts, renamed, batch, org)
         # a rename in Xero shows on every bill (the user's rule, 2026-11-24)
         bill_text.refresh_accounts(entity_id, renamed)
         _repoint_replaced_settings(entity_id, snapshot)
@@ -352,6 +319,42 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
             _copy_accounts(entity_id, snapshot, org)
     logger.info("xero sync: accounts for company %s: %s", entity_id, counts)
     return counts
+
+
+def _refresh_row(entity_id, row: AccountInfo, account: dict, counts: dict, renamed: list, batch, org) -> None:
+    """One linked row made to match Xero's ``account``: active again, Xero's name, type and code (the
+    row's Minty code stays). Each row on the Xero account gets it (the owner, 2026-12-09)."""
+    changed = []
+    if row.status != "ACTIVE" and _status(account) == "ACTIVE":
+        row.status = "ACTIVE"
+        changed.append("status")
+        counts["activated"] += 1
+    elif row.record_status == "archived" and row.status == "ACTIVE" and _status(account) == "ACTIVE":
+        # archived in Minty while Xero was off (Minty's mark, Xero's status untouched): once
+        # connected the chart is Xero's, so it comes back - in the pickers again (the user, 2026-11-27)
+        row.record_status = "active"
+        changed.append("record_status")
+        counts["activated"] += 1
+        EntityAccountXero.objects.filter(account_id=row.id).update(is_active=True)
+        AccountModule.objects.filter(account_id=row.id).update(is_active=True)
+        EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id=row.xero_account_id).update(
+            is_active=True, is_deleted=False)
+    code = str(account.get("Code") or "").strip()
+    before = (row.xero_code, row.name, row.account_type)
+    if account.get("Type") not in COA_EXCLUDED_TYPES and code:
+        # cut to what Minty holds: Xero's names run to 150 (a long one failed the whole sync)
+        for field, value in (("name", _trunc(account.get("Name", row.name), 80) or row.name),
+                             ("type", _trunc(account.get("Type", row.type), 50) or row.type),
+                             ("xero_code", _trunc(code, 50))):
+            if getattr(row, field) != value:
+                setattr(row, field, value)
+                changed.append(field)
+    if changed:
+        row.save(update_fields=sorted(set(changed)))
+        if set(changed) - {"status", "record_status"}:
+            _log(entity_id, row, "overwritten", before, batch, org)
+            counts["refreshed"] += 1
+            renamed.append(row.id)
 
 
 def _repoint_replaced_settings(entity_id, snapshot: dict) -> None:
@@ -383,6 +386,10 @@ def _repoint_replaced_settings(entity_id, snapshot: dict) -> None:
                        if r.id != old.id and r.status == "ACTIVE" and r.record_status == "active"
                        and r.merged_into_id is None and r.xero_account_id in snapshot
                        and r.type == old.type and (r.xero_code or "").strip() == old.xero_code.strip()]
+            # several rows on the ONE replacing Xero account (the owner, 2026-12-09: they may share
+            # it): the group's main - its oldest - takes the settings
+            if len({r.xero_account_id for r in matches}) == 1:
+                matches = sorted(matches, key=lambda r: (r.created_at, str(r.id)))[:1]
             replacements[old.id] = matches[0] if len(matches) == 1 else None
             if len(matches) > 1:
                 logger.warning("xero sync: company %s: %s accounts could replace archived account %s (code %s); "
@@ -459,7 +466,8 @@ def _mirror_bills(entity_id) -> None:
         code = str(account.xero_code or "").strip()
         row = existing.get(account.xero_account_id)
         if row is None:
-            EntityBillAccountXero.objects.create(
+            # one row per Xero account, however many accounts share it (the owner, 2026-12-09)
+            existing[account.xero_account_id] = EntityBillAccountXero.objects.create(
                 entity_id=entity_id, xero_account_id=account.xero_account_id, account_code=code,
                 account_name=account.name or "", account_type=account.type or "", is_default=False,
                 is_active=account.status == "ACTIVE", is_deleted=False, sort_order=0)

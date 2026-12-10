@@ -191,8 +191,8 @@ def company_xero_matching_cancel(request: HttpRequest) -> HttpResponse:
 def company_xero_matching_account(request: HttpRequest) -> HttpResponse:
     """One account mapped again (the owner's decisions doc A3, 2026-11-19): ``GET ?account=<id>`` -
     the account as a matching row and the Xero accounts to pick from; ``POST {account_id,
-    xero_account_id}`` - linked to it (``matching.map_one``). A Xero account another active account
-    holds: 409 (accounts are never merged - the user, 2026-11-24)."""
+    xero_account_id}`` - linked to it (``matching.map_one``). Another active account may hold the same
+    Xero account (the owner, 2026-12-09), except a Xero BANK account: 409 ``matching.BANK_TAKEN``."""
     if request.method == "POST":
         early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE, NO_EDIT)
         if early is not None:

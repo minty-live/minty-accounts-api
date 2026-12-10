@@ -218,14 +218,40 @@ def test_a_connect_picks_same_code_and_type_only_and_reads_the_page(minty):
     assert held["Rent"] == "Rent" and held["Cleaning"] is None
 
 
-def test_a_xero_account_another_account_has_is_refused(minty):
-    """Accounts are never merged (the user, 2026-11-24): one Minty account per Xero account."""
+def test_two_accounts_may_share_one_xero_account_and_finish_keeps_both(minty, xero):
+    """The owner, 2026-12-09: several Minty accounts may be matched to one Xero account. They are never
+    merged: each keeps its row, its Minty code and its records, and takes Xero's name and code."""
     assert _pick(minty, "wages_ft", "x-wages").status_code == 200
     resp = _pick(minty, "wages_pt", "x-wages")
-    assert resp.status_code == 409
-    assert resp.json()["error"] == matching.TAKEN_PICK.format(other="Salaries - Full Time")
-    assert not AccountMatchDraft.objects.filter(account_id=minty["wages_pt"].id).exists()
-    assert _pick(minty, "wages_ft", "x-wages").status_code == 200, "its own pick again is no clash"
+    assert resp.status_code == 200, resp.content
+    option = next(o for o in resp.json()["options"] if o["name"] == "Wages and Salaries")
+    assert option["held_by"] == "Salaries - Full Time, Salaries - Part Time" and option["shareable"] is True
+    _match_accounts(minty, skip=("wages_pt",))
+    assert _pick(minty, "wages_pt", "x-wages").status_code == 200
+    _answer_slots(minty)
+    done = call("post", BASE + "/finish", minty["admin"], minty["entity"].id)
+    assert done.status_code == 200, done.content
+    both = AccountInfo.objects.filter(id__in=[minty["wages_ft"].id, minty["wages_pt"].id])
+    assert sorted(both.values_list("code", "xero_code", "xero_account_id", "name", "record_status")) == [
+        ("6001", "477", "x-wages", "Wages and Salaries", "active"),
+        ("6002", "477", "x-wages", "Wages and Salaries", "active")]
+    settings = EntityPettycashSettings.objects.get(entity_id=minty["entity"].id)
+    assert settings.discrepancy_account_id == minty["wages_pt"].id, "daily closing still points at its own row"
+
+
+def test_a_xero_bank_account_takes_only_one_account(minty):
+    """The owner, 2026-12-09: bank is one to one - a Xero BANK account is never shared."""
+    entity = minty["entity"]
+    float_ = own(entity, "1002", "Cash Float", "BANK", "bank")
+    assert _pick(minty, "bank", "x-bank").status_code == 200
+    resp = call("patch", BASE, minty["admin"], entity.id,
+                {"account_id": str(float_.id), "xero_account_id": str(_copy("x-bank").id)})
+    assert (resp.status_code, resp.json()["error"]) == (409, matching.BANK_TAKEN.format(other="Bank Account"))
+    assert not AccountMatchDraft.objects.filter(account_id=float_.id).exists()
+    option = next(o for o in call("get", BASE, minty["admin"], entity.id).json()["options"]
+                  if o["name"] == "HSBC Current")
+    assert (option["held_by"], option["shareable"]) == ("Bank Account", False)
+    assert _pick(minty, "bank", "x-bank").status_code == 200, "its own pick again is no clash"
 
 
 def test_a_cashier_can_read_but_not_pick(minty):
@@ -737,7 +763,7 @@ def test_a_change_can_swap_two_accounts_and_keeps_the_publish_date(connected):
     wages = AccountInfo.objects.get(entity_id=entity.id, xero_account_id="x-wages")
     connected["wages"] = wages
     assert call("post", BASE + "/change", admin, entity.id).status_code == 200
-    assert _pick_in(connected, "rent", "x-wages").status_code == 409, "Wages still has it: one each"
+    assert _pick_in(connected, "rent", "x-wages").status_code == 200, "shared (the owner, 2026-12-09)"
     assert _pick_in(connected, "wages", None).status_code == 200
     assert _pick_in(connected, "rent", "x-wages").status_code == 200
     assert _pick_in(connected, "wages", "x-rent").status_code == 200
@@ -755,8 +781,10 @@ def test_a_change_can_swap_two_accounts_and_keeps_the_publish_date(connected):
     assert company.xero_publish_from == date(2026, 1, 1), "only what is published from now on"
     changed = AccountChangeLog.objects.filter(entity_id=entity.id).exclude(batch_id__in=batches_before)
     assert len(set(changed.values_list("batch_id", flat=True))) == 1, "Finish writes one batch"
-    assert sorted(changed.values_list("account_id", flat=True)) == sorted([connected["rent"].id, wages.id]), (
+    assert set(changed.values_list("account_id", flat=True)) == {connected["rent"].id, wages.id}, (
         "the unchanged matches write no log line")
+    assert sorted(changed.filter(kind="unlinked").values_list("xero_guid", flat=True)) == ["x-rent", "x-wages"], (
+        "each old link logged")
 
 
 def test_finishing_a_change_leaves_the_suppliers_alone(connected, xero):
@@ -1115,18 +1143,27 @@ def test_an_account_gone_from_xero_is_mapped_again_and_nothing_moves(connected):
     assert not MintyMerge.objects.filter(kept_id=rent.id).exists()
 
 
-def test_mapping_to_a_xero_account_another_account_holds_is_refused(connected):
-    """Accounts are never merged (the user, 2026-11-24): pick another Xero account."""
+def test_mapping_to_a_xero_account_another_account_holds_shares_it(connected):
+    """The owner, 2026-12-09: several accounts may share one Xero account - never merged."""
     entity, admin = connected["entity"], connected["admin"]
     rent = _gone(connected, "rent")
-    holder = AccountInfo.objects.get(entity_id=entity.id, xero_account_id="x-wages", record_status="active")
     resp = call("post", BASE + "/account", admin, entity.id,
                 {"account_id": str(rent.id), "xero_account_id": str(_copy_in("x-wages").id)})
-    assert resp.status_code == 409
-    assert resp.json() == {"error": f"{holder.name} is already linked to that Xero account. Choose a different "
-                                    "Xero account."}
-    rent.refresh_from_db()
-    assert rent.xero_account_id == "x-rent", "nothing changed"
+    assert resp.status_code == 200, resp.content
+    assert sorted(AccountInfo.objects.filter(entity_id=entity.id, xero_account_id="x-wages",
+                                             record_status="active").values_list("code", flat=True)) == [
+        "469", "6001"]
+
+
+def test_mapping_to_a_xero_bank_account_another_account_holds_is_refused(connected):
+    """Bank is one to one (the owner, 2026-12-09)."""
+    entity, admin = connected["entity"], connected["admin"]
+    bank = _gone(connected, "bank")
+    resp = call("post", BASE + "/account", admin, entity.id,
+                {"account_id": str(bank.id), "xero_account_id": str(_copy_in("x-pc").id)})
+    assert (resp.status_code, resp.json()) == (409, {"error": matching.BANK_TAKEN.format(other="Petty Cash")})
+    bank.refresh_from_db()
+    assert bank.xero_account_id == "x-bank", "nothing changed"
 
 
 def test_mapping_needs_the_right_and_one_of_the_companys_xero_accounts(connected):
@@ -1373,3 +1410,89 @@ def test_the_connect_and_sync_reads_still_answer_none_on_a_403(xero):
     xero.refuse["/Accounts"] = xero.refuse["/Contacts"] = 403
     assert sync.fetch_active_accounts("tok", ORG) is None
     assert sync.fetch_contacts("tok", ORG) is None
+
+
+# ---- Xero's chart replaced while disconnected (the owner, 2026-12-09) ---------------------------------
+
+#: The same organisation, its chart deleted and made again: other ids, other codes.
+CHART_X = [
+    {"AccountID": "z-pc", "Code": "100", "Name": "Cash on Hand", "Type": "BANK", "Status": "ACTIVE"},
+    {"AccountID": "z-bank", "Code": "101", "Name": "HSBC Operating", "Type": "BANK", "Status": "ACTIVE",
+     "BankAccountNumber": "123-456"},
+    {"AccountID": "z-office", "Code": "600", "Name": "Office Expenses", "Type": "EXPENSE", "Status": "ACTIVE"},
+    {"AccountID": "z-clean", "Code": "620", "Name": "Cleaning & Hygiene", "Type": "OVERHEADS", "Status": "ACTIVE"},
+    {"AccountID": "z-sales", "Code": "300", "Name": "Revenue", "Type": "REVENUE", "Status": "ACTIVE"},
+    {"AccountID": "z-dir", "Code": "800", "Name": "Director Loan", "Type": "CURRLIAB", "Status": "ACTIVE"},
+]
+
+
+def _replace_chart(m, xero):
+    """Disconnected, then the organisation's whole chart A deleted and a chart X made in Xero; the
+    company reconnects to the SAME organisation."""
+    from minty_db.models import Report, ReportExpense
+
+    from xero.services.disconnect import disconnect_entity_from_xero
+
+    report = Report.objects.create(entity_id=m["entity"].id, transaction_date="2026-12-01")
+    ReportExpense.objects.create(report_id=report.id, account_id=m["rent"].id, amount=5)
+    disconnect_entity_from_xero(m["entity"].id)
+    xero.accounts = [dict(a) for a in CHART_X]
+    return report
+
+
+def test_a_reconnect_to_a_replaced_chart_opens_the_matching_and_keeps_every_chart(connected, xero):
+    from minty_db.models import ReportExpense
+
+    entity, admin = connected["entity"], connected["admin"]
+    report = _replace_chart(connected, xero)
+    before = set(AccountInfo.objects.filter(entity_id=entity.id).values_list("id", "record_status", "status"))
+    company = Entity.objects.get(id=entity.id)
+    assert matching.needs_matching(company, ORG) is None, "without Xero's chart it can't tell"
+    reason = matching.needs_matching(company, ORG, access_token="tok")
+    assert reason == "chart_replaced"
+    with transaction.atomic():
+        matching.begin(entity.id, "tok", ORG, reason=reason)
+    assert set(AccountInfo.objects.filter(entity_id=entity.id).values_list("id", "record_status", "status")) == (
+        before), "nothing archived or deleted before Finish"
+    body = call("get", BASE, admin, entity.id).json()
+    assert body["reason"] == "chart_replaced" and body["total"] == 9
+
+    for row, guid in (("petty", "z-pc"), ("bank", "z-bank"), ("rent", "z-office"), ("wages_ft", "z-office"),
+                      ("wages_pt", "z-office"), ("unused", "z-office"), ("clean", "z-clean"), ("sales", "z-sales"),
+                      ("director", "z-dir")):
+        assert _pick_in(connected, row, guid).status_code == 200, row
+    done = call("post", BASE + "/finish", admin, entity.id)
+    assert done.status_code == 200, done.content
+
+    office = AccountInfo.objects.filter(entity_id=entity.id, xero_account_id="z-office")
+    assert sorted(office.values_list("code", flat=True)) == ["469", "6001", "6002", "6999"], "four on one"
+    assert set(office.values_list("name", "xero_code", "record_status")) == {("Office Expenses", "600", "active")}
+    assert ReportExpense.objects.get(report_id=report.id).account_id == connected["rent"].id, "records stay put"
+    chart_a = XeroAccount.objects.filter(entity_id=entity.id, xero_org_id=ORG, xero_guid__startswith="x-")
+    assert chart_a.count() == 10 and set(chart_a.values_list("status", flat=True)) == {"DELETED"}, "A is kept"
+    assert XeroAccount.objects.filter(entity_id=entity.id, xero_guid__startswith="z-", status="ACTIVE").count() == 6
+    old = AccountChangeLog.objects.filter(account_id=connected["rent"].id, kind="unlinked").get()
+    assert (old.xero_org_id, old.xero_guid, old.before_code) == (ORG, "x-rent", "469"), "the link to A, logged"
+    company = Entity.objects.get(id=entity.id)
+    assert (company.xero_matching, company.xero_publish_from) == (None, date(2026, 1, 1)), "publish date kept"
+    assert matching.needs_matching(company, ORG, access_token="tok") is None, "finished: nothing to ask"
+
+
+def test_a_reconnect_to_an_unchanged_chart_asks_nothing(connected, xero):
+    from xero.services.disconnect import disconnect_entity_from_xero
+
+    disconnect_entity_from_xero(connected["entity"].id)
+    assert matching.needs_matching(Entity.objects.get(id=connected["entity"].id), ORG, access_token="tok") is None
+
+
+def test_finish_may_share_a_xero_account_an_account_outside_the_matching_uses(connected):
+    """An archived account a record uses stays on its Xero account; a matched one may share it."""
+    entity, admin = connected["entity"], connected["admin"]
+    rent = _gone(connected, "rent")
+    AccountInfo.objects.filter(id=rent.id).update(status="ACTIVE")  # archived in Minty only: outside a change
+    assert call("post", BASE + "/change", admin, entity.id).status_code == 200
+    assert _pick_in(connected, "unused", "x-rent").status_code == 200
+    done = call("post", BASE + "/finish", admin, entity.id)
+    assert done.status_code == 200, done.content
+    assert AccountInfo.objects.get(id=connected["unused"].id).xero_account_id == "x-rent"
+    assert AccountInfo.objects.get(id=rent.id).xero_account_id == "x-rent", "the used one keeps its link"

@@ -14,11 +14,11 @@ Minty's closest Xero account by name (``auto_fill``, the user, 2026-11-25), for 
 Pending while setup_mode is
 ``minty``, an organisation is set and own accounts remain (``accounts_pending``).
 
-**Picks** (``pick``) save at once, so matching can be finished later. **Every account needs its own
-Xero account** (the user, 2026-11-24): used or not - nothing is archived any more - and accounts are
-never merged, so a Xero account another account has picked is refused (``TAKEN_PICK``; the database's
-``uq_account_match_draft_xero``). An account with no counterpart in Xero is added there, then
-Refresh. **Finish** (``finish``) is the replace, one transaction: refused while any account has no
+**Picks** (``pick``) save at once, so matching can be finished later. **Every account needs a
+Xero account** (the user, 2026-11-24): used or not - nothing is archived any more. Accounts are never
+merged, but several may share one Xero account (the owner, 2026-12-09: many Minty accounts to one Xero
+account, each keeping its row, Minty code and records); a Xero BANK account takes one only
+(``BANK_TAKEN``). An account with no counterpart in Xero is added there, then Refresh. **Finish** (``finish``) is the replace, one transaction: refused while any account has no
 pick; each picked account takes Xero's link, Xero code, name and type IN PLACE, so every expense,
 daily-closing account and sales method keeps pointing at it - its Minty code (``code``) stays beside
 the Xero code (``xero_code``; minty-db v0.18); the bill codes and bill lines follow the Xero code;
@@ -38,8 +38,11 @@ Finish is refused while one has no answer, and Finish applies them in its transa
 **Phase 3 (owner, 2026-11-12).** ``entities.xero_matching`` (minty-db v0.6) marks an open matching
 and why: ``first`` (the above), ``new_accounts`` (a reconnect to the same organisation found accounts
 made in Minty meanwhile), ``new_org`` (a reconnect to another organisation: every account matched
-again from scratch, nothing mirrored, archived or deleted before Finish) or ``change`` (the matches
-changed on the same page, prefilled; the company stays connected). The scope is every active account
+again from scratch, nothing mirrored, archived or deleted before Finish), ``change`` (the matches
+changed on the same page, prefilled; the company stays connected) or ``chart_replaced`` (the owner,
+2026-12-09: a reconnect to the same organisation whose chart no longer has a Xero account the
+company's accounts are on - its chart deleted and made again while disconnected; matched as
+``new_org``, the old chart's copies kept ``DELETED`` and each old link logged ``unlinked``). The scope is every active account
 (for ``first``, Phase 2's own accounts); the ones already linked to the current organisation come
 prefilled, and the page lists the ones still to match first (the user, 2026-11-24). Finish relinks
 only what changed, may swap two accounts' Xero accounts, clears the marker,
@@ -116,8 +119,10 @@ UNMATCHED = (
     "Accounts still to match: {n}. Choose a Xero account for each one, or add the missing ones in Xero and "
     "refresh."
 )
-TAKEN_PICK = "{other} already has that Xero account. Choose a different one."
-SHARED = "Two accounts can't share one Xero account. Choose a different one for each."
+#: A Xero BANK account is matched to one account only (the owner, 2026-12-09); any other may be shared.
+BANK_TAKEN = "{other} already has that Xero bank account, and a bank account is matched to one account only. " \
+    "Choose a different one."
+BANK_SHARED = "A Xero bank account is matched to one account only. Choose a different one for each."
 CONTACTS_UNMATCHED = "Contacts still to choose: {n}. Choose a Xero contact for each one to finish."
 CONTACT_NOT_OWN = "That contact isn't one to choose here. Reload the page and try again."
 NOT_A_CONTACT = "Choose one of your Xero contacts."
@@ -132,7 +137,7 @@ NOT_CONNECTED = "Connect this entity to Xero before changing its matches."
 ALREADY_OPEN = "Finish the matching that's already open before changing the matches."
 NOT_CHANGING = "There's no change of matches to cancel."
 #: Why a matching is open (``entities.xero_matching``).
-REASONS = ("first", "new_accounts", "new_org", "change")
+REASONS = ("first", "new_accounts", "new_org", "change", "chart_replaced")
 CONTACTS_UNANSWERED = "Xero didn't send your contacts just now. Mind trying again in a moment?"
 #: Xero answered 403 (production, 2026-12-03): connecting again is the way on, not waiting.
 ACCESS_LOST = "Xero no longer lets Minty read this organisation. Connect to Xero again to carry on."
@@ -204,7 +209,7 @@ def scope_accounts(entity_id, org, reason):
     current organisation's), so none is left on the old organisation's Xero account."""
     if reason == "first" or not reason:
         return own_accounts(entity_id)
-    if reason == "new_org":
+    if reason in ("new_org", "chart_replaced"):
         archived_in_use = Q(id__in=usage.used_account_ids(entity_id)) & (
             Q(record_status="archived") | Q(status="ARCHIVED"))
         return AccountInfo.objects.filter(entity_id=entity_id, merged_into__isnull=True).filter(
@@ -212,11 +217,13 @@ def scope_accounts(entity_id, org, reason):
     return _active_accounts(entity_id)
 
 
-def needs_matching(entity: Entity, tenant_id=None) -> str | None:
+def needs_matching(entity: Entity, tenant_id=None, access_token=None) -> str | None:
     """Why a connect to ``tenant_id`` must match first, or None (the mirror, as before): the company
     keeps its books in Minty with its own accounts (``first``); it had another organisation
     (``new_org``); or, the same organisation, accounts were made in Minty meanwhile, or accounts or
-    contacts were added or changed while Xero was off (``new_accounts``; the user, 2026-11-27)."""
+    contacts were added or changed while Xero was off (``new_accounts``; the user, 2026-11-27); or,
+    given ``access_token``, Xero's chart no longer has an account the company's accounts are on
+    (``chart_replaced``; the owner, 2026-12-09 - the Xero copies are refreshed to tell)."""
     if entity.setup_mode == "minty" and own_accounts(entity.id).exists():
         return "first"
     if not tenant_id or not entity.xero_org_id:
@@ -229,7 +236,24 @@ def needs_matching(entity: Entity, tenant_id=None) -> str | None:
         accounts, contacts = changed_offline(entity.id)
         if own_accounts(entity.id).exists() or accounts.exists() or contacts.exists():
             return "new_accounts"
+    if access_token:
+        _fill_copies(entity.id, access_token, tenant_id)
+        if _chart_replaced(entity.id, tenant_id):
+            return "chart_replaced"
     return None
+
+
+def _chart_replaced(entity_id, org) -> bool:
+    """An account a matching would ask (active, or archived with a record on it) is on a Xero account
+    ``org``'s chart no longer has (the copies, just refreshed: gone ones are ``DELETED``)."""
+    live = XeroAccount.objects.filter(entity_id=entity_id, xero_org_id=str(org), status="ACTIVE").values("xero_guid")
+    return (scope_accounts(entity_id, org, "chart_replaced").exclude(xero_account_id__isnull=True)
+            .exclude(xero_account_id="").exclude(xero_account_id__in=live).exists())
+
+
+def _bank(copy: XeroAccount) -> bool:
+    """A Xero BANK account: matched to one account only (the owner, 2026-12-09)."""
+    return _copy_type(copy) == "bank"
 
 
 def _switch_unfinished(entity_id, org) -> bool:
@@ -397,7 +421,7 @@ def _prefill_links(entity_id, org, accounts) -> int:
     made = 0
     for account in accounts:
         copy = copies.get(account.xero_account_id or "")
-        if copy is not None and account.id not in picked and copy.id not in held:
+        if copy is not None and account.id not in picked and not (_bank(copy) and copy.id in held):
             AccountMatchDraft.objects.create(account_id=account.id, entity_id=entity_id, xero_account_id=copy.id,
                                              picked_by=None)
             held.add(copy.id)
@@ -610,7 +634,9 @@ def read(entity: Entity) -> dict:
     in_scope = {a.id for a in accounts}
     drafts = {d.account_id: d for d in AccountMatchDraft.objects.filter(entity_id=entity.id)
               if d.account_id in in_scope}
-    holder = {d.xero_account_id: d.account_id for d in drafts.values()}
+    holder: dict = {}  # each Xero account's picks: several may share one, a bank one only
+    for d in sorted(drafts.values(), key=lambda d: (d.picked_at, str(d.account_id))):
+        holder.setdefault(d.xero_account_id, []).append(d.account_id)
     names_of = {a.id: a.name for a in accounts}
     used = usage.used_account_ids(entity.id)
     titles = dict(GROUPS)
@@ -625,8 +651,8 @@ def read(entity: Entity) -> dict:
         # Same code, another type: listed, never picked; the person decides (design doc §4 rule 2).
         conflict = next((c for c in same_code if _copy_type(c) != account_type), None) if copy is None else None
         suggestion = _suggestion(account, copies) if copy is None else None
-        if suggestion is not None and suggestion.id in holder:
-            suggestion = None  # another account has it: no suggesting what can't be picked
+        if suggestion is not None and _bank(suggestion) and suggestion.id in holder:
+            suggestion = None  # another account has the bank: no suggesting what can't be picked
         row = {
             "account_id": str(account.id),
             "code": _code(account),
@@ -658,7 +684,9 @@ def read(entity: Entity) -> dict:
         "groups": shown,
         "options": [{"id": str(c.id), "code": c.code or "", "name": c.name,
                      "kind": "bank" if _copy_type(c) == "bank" else _class(_copy_type(c)),
-                     "held_by": names_of.get(holder.get(c.id))} for c in copies],
+                     # the accounts that picked it (the owner, 2026-12-09: several may; a bank one only)
+                     "held_by": ", ".join(sorted(names_of[a] for a in holder.get(c.id, ()) if a in names_of)) or None,
+                     "shareable": not _bank(c)} for c in copies],
         "matched": matched,
         # picks Minty made by name, for the person to check (``auto_fill``)
         "guessed": guessed,
@@ -823,11 +851,12 @@ def pick(entity_id, account_id, xero_account_id, user_id) -> dict:
             if account.id in pair and AccountMatchDraft.objects.filter(
                     account_id__in=pair - {account.id}, xero_account_id=copy.id).exists():
                 raise Refused(SAME_BANK, 400)
-            other = AccountMatchDraft.objects.filter(entity_id=entity_id, xero_account_id=copy.id).first()
+            other = (AccountMatchDraft.objects.filter(entity_id=entity_id, xero_account_id=copy.id).first()
+                     if _bank(copy) else None)
             if other is not None:
-                # accounts are never merged (the user, 2026-11-24): one Minty account per Xero account
+                # several accounts may share a Xero account, a bank one only (the owner, 2026-12-09)
                 name = AccountInfo.objects.filter(id=other.account_id).values_list("name", flat=True).first()
-                raise Refused(TAKEN_PICK.format(other=name or "Another account"))
+                raise Refused(BANK_TAKEN.format(other=name or "Another account"), 409)
             AccountMatchDraft.objects.create(account_id=account.id, entity_id=entity_id, xero_account_id=copy.id,
                                              picked_by=user_id)
     return read(entity)
@@ -934,6 +963,16 @@ def _link(entity_id, account: AccountInfo, copy: XeroAccount, batch, user_id) ->
     published ones included (the user's rule, 2026-11-24: records show the matched account; no
     Xero call - ``bill_text``)."""
     before = (_shown_code(account), account.name, _minty_type(account))
+    if account.xero_account_id and account.xero_account_id != copy.xero_guid:
+        # the Xero account it leaves - another organisation's, or one Xero no longer has (chart A, the
+        # owner 2026-12-09) - is the record of where it was
+        old_org = (XeroAccount.objects.filter(entity_id=entity_id, xero_guid=account.xero_account_id)
+                   .order_by("-synced_at").values_list("xero_org_id", flat=True).first())
+        AccountChangeLog.objects.create(
+            entity_id=entity_id, account_id=account.id, batch_id=batch, kind="unlinked",
+            before_code=_log_code(before[0]), before_name=before[1], before_type=before[2],
+            after_code=_log_code(before[0]), after_name=before[1], after_type=before[2],
+            xero_org_id=old_org, xero_guid=account.xero_account_id, changed_by=user_id)
     old_codes = {c for c in ((account.xero_code or "").strip(), (account.code or "").strip()) if c}
     new_type = _copy_type(copy) or _minty_type(account)
     AccountInfo.objects.filter(id=account.id).update(
@@ -973,8 +1012,9 @@ def _link(entity_id, account: AccountInfo, copy: XeroAccount, batch, user_id) ->
 
 def finish(entity_id, user_id) -> dict:
     """The replace (decision 5a's confirm), with the contacts step's answers. Refused, with nothing
-    written, while an account has no pick, two share a Xero account, a pick names a Xero account or
-    contact that is gone, or a contact the step asks has no answer."""
+    written, while an account has no pick, two share a Xero BANK account, a pick names a Xero account
+    or contact that is gone, or a contact the step asks has no answer. Several accounts may share any
+    other Xero account (the owner, 2026-12-09)."""
     with transaction.atomic():
         sync.lock(entity_id)  # before the company row: the lock order (``sync.lock``)
         entity = Entity.objects.select_for_update().get(id=entity_id)
@@ -993,8 +1033,6 @@ def finish(entity_id, user_id) -> dict:
         unmatched = [a for a in accounts if a.id not in drafts]
         if unmatched:
             raise Refused(UNMATCHED.format(n=len(unmatched)))
-        if len({d.xero_account_id for d in drafts.values()}) < len(drafts):
-            raise Refused(SHARED)
         if _shares_cash_and_bank(entity_id, drafts):
             raise Refused(SAME_BANK)
         copies = {c.id: c for c in XeroAccount.objects.filter(
@@ -1002,18 +1040,25 @@ def finish(entity_id, user_id) -> dict:
             id__in=[d.xero_account_id for d in drafts.values()])}
         if any(d.xero_account_id not in copies for d in drafts.values()):
             raise Refused(PICK_GONE)
+        banks = [d.xero_account_id for d in drafts.values() if _bank(copies[d.xero_account_id])]
+        if len(set(banks)) < len(banks):
+            raise Refused(BANK_SHARED)
         contacts_left = _contacts_blocking(entity_id, entity.xero_org_id, reason)
         if contacts_left:
             raise Refused(CONTACTS_UNMATCHED.format(n=contacts_left))
         used = usage.used_account_ids(entity_id)
         held = list(AccountInfo.objects.filter(entity_id=entity_id, xero_account_id__in=[
             c.xero_guid for c in copies.values()]).exclude(id__in=in_scope))
-        if any(row.id in used for row in held):
-            raise Refused("A Xero account you picked is already linked to another account here. Refresh from "
-                          "Xero and pick again.")
+        bank_guids = {c.xero_guid for c in copies.values() if _bank(c)}
+        if any(row.xero_account_id in bank_guids and (row.id in used or row.source in sync.MINTY_MADE)
+               for row in held):
+            raise Refused("A Xero bank account you picked is already linked to another account here. Refresh "
+                          "from Xero and pick again.")
+        # Xero-made rows nothing uses (a sync imported the chart before matching finished): the company's
+        # own account takes the Xero account, so these go, with their old-reader rows. Any other account
+        # outside the matching keeps its link and shares it (the owner, 2026-12-09).
+        held = [row for row in held if row.id not in used and row.source not in sync.MINTY_MADE]
         if held:
-            # Xero-made rows nothing uses (a sync imported the chart before matching finished): the
-            # company's own account takes the Xero account, so these go, with their old-reader rows.
             guids = [row.xero_account_id for row in held]
             EntityBillAccountXero.objects.filter(entity_id=entity_id, xero_account_id__in=guids).delete()
             AccountInfo.objects.filter(id__in=[row.id for row in held]).delete()
@@ -1021,14 +1066,9 @@ def finish(entity_id, user_id) -> dict:
                         entity_id, len(held))
         batch = uuid.uuid4()
         changing = [a for a in accounts if a.xero_account_id != copies[drafts[a.id].xero_account_id].xero_guid]
-        # A changed match first lets go of its old Xero id: (company, Xero id) is unique and not
-        # deferrable, so two accounts swapping Xero accounts would otherwise collide mid-way.
-        moving = [a.id for a in changing if a.xero_account_id]
-        if moving:
-            AccountInfo.objects.filter(id__in=moving).update(xero_account_id=None, xero_account_link_id=None)
         for account in changing:  # an unchanged match writes and logs nothing
             _link(entity_id, account, copies[drafts[account.id].xero_account_id], batch, user_id)
-        if reason == "new_org":
+        if reason in ("new_org", "chart_replaced"):
             _let_go_of_old_links(entity_id, entity.xero_org_id, in_scope, batch, user_id)
         contacts = _apply_contacts(entity, batch, user_id)
         AccountMatchDraft.objects.filter(entity_id=entity_id).delete()
@@ -1051,7 +1091,7 @@ def _let_go_of_old_links(entity_id, org, in_scope, batch, user_id) -> None:
     account Minty made that the matching didn't ask (archived, nothing uses it) lets go of its old Xero
     account and Xero code - its Minty code stays, so one brought back is Minty's own, to be matched.
     Xero-made rows are the sync's (it deletes the unused ones)."""
-    current = set(XeroAccount.objects.filter(entity_id=entity_id, xero_org_id=str(org))
+    current = set(XeroAccount.objects.filter(entity_id=entity_id, xero_org_id=str(org), status="ACTIVE")
                   .values_list("xero_guid", flat=True))
     rows = (AccountInfo.objects.filter(entity_id=entity_id, merged_into__isnull=True, source__in=sync.MINTY_MADE,
                                        xero_account_id__isnull=False)
@@ -1206,16 +1246,15 @@ def complete(entity_id) -> None:
 #: A3's sentence: shown at Settings and at Publish for an account Xero archived or removed.
 GONE_FROM_XERO = ("This account is archived in Xero. Please check it in Xero, then map this account to the one "
                   "you want to use.")
-TAKEN = "{other} is already linked to that Xero account. Choose a different Xero account."
 NOT_A_XERO_ACCOUNT = "Choose one of your Xero accounts."
 
 
 class Taken(Refused):
-    """The Xero account picked is another active account's: accounts are never merged (the user,
-    2026-11-24), so pick another."""
+    """The Xero BANK account picked is another active account's: a bank is matched to one account
+    only (the owner, 2026-12-09); any other Xero account may be shared."""
 
     def __init__(self, account: AccountInfo, holder: AccountInfo):
-        super().__init__(TAKEN.format(other=holder.name), 409)
+        super().__init__(BANK_TAKEN.format(other=holder.name), 409)
         self.holder = holder
 
 
@@ -1251,7 +1290,7 @@ def read_one(entity: Entity, account_id) -> dict:
 def map_one(entity: Entity, account_id, copy_id, user_id) -> dict:
     """The account linked to the Xero account picked - Xero's code, name and type, as at matching's
     Finish (``_link``). Only that account's link changes: no records move and nothing goes in the
-    merging table (A3). Raises ``Taken`` when another active account holds that Xero account."""
+    merging table (A3). Raises ``Taken`` when another active account holds that Xero BANK account."""
     with transaction.atomic():
         sync.lock(entity.id)
         account = _mappable(entity.id, account_id)
@@ -1260,7 +1299,8 @@ def map_one(entity: Entity, account_id, copy_id, user_id) -> dict:
         if copy is None:
             raise Refused(NOT_A_XERO_ACCOUNT, 422)
         holder = (AccountInfo.objects.filter(entity_id=entity.id, xero_account_id=copy.xero_guid,
-                                             record_status="active").exclude(id=account.id).first())
+                                             record_status="active").exclude(id=account.id).first()
+                  if _bank(copy) else None)
         if holder is not None:
             raise Taken(account, holder)
         _link(entity.id, account, copy, uuid.uuid4(), user_id)
