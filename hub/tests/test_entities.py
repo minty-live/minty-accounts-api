@@ -181,14 +181,17 @@ def test_a_company_still_onboarding_opens_only_for_its_creator(db, catalogue, su
 
 def test_a_locked_setup_names_whom_to_contact(db, catalogue, subscriptions):
     """The user, 2026-12-08: the row someone else is setting up says whom to contact - the
-    subscriber's name, else their address; nobody named on a row the person may open."""
+    subscriber's name and address (2026-12-10: their email, else their username), else the address
+    alone; nobody named on a row the person may open."""
     creator, invitee = make_user(), make_user("invitee@test.com")
     wizard = company("Wizard", status="onboarding", member=creator, catalogue=catalogue)
     Entity.objects.filter(id=wizard.id).update(subscriber_user_id=creator.id)
     UserEntity.objects.create(user_id=invitee.id, entity_id=wizard.id, role="cashier", approved=True)
-    assert get(invitee).json()["entities"][0]["setup_contact"] == "Olive Owner"
+    assert get(invitee).json()["entities"][0]["setup_contact"] == "Olive Owner, owner@test.com"
     assert get(creator).json()["entities"][0]["setup_contact"] is None
-    User.objects.filter(id=creator.id).update(first_name="", last_name="")
+    User.objects.filter(id=creator.id).update(email=None, username="olive.login@test.com")
+    assert get(invitee).json()["entities"][0]["setup_contact"] == "Olive Owner, olive.login@test.com"
+    User.objects.filter(id=creator.id).update(email="owner@test.com", first_name="", last_name="")
     assert get(invitee).json()["entities"][0]["setup_contact"] == "owner@test.com"
     Entity.objects.filter(id=wizard.id).update(subscriber_user_id=None)
     assert get(invitee).json()["entities"][0]["setup_contact"] is None

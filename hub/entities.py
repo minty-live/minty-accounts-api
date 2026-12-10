@@ -96,9 +96,14 @@ def _company_day(iso: str, zone_name: str | None) -> str:
 
 
 def _contact(person: User | None) -> str | None:
+    """The subscriber as "Name, address" (the user, 2026-12-10), or the address alone without a
+    name. The address is their email, else their username (a v2-loaded person has no email; their
+    username is their address)."""
     if person is None:
         return None
-    return f"{person.first_name or ''} {person.last_name or ''}".strip() or person.email or None
+    name = f"{person.first_name or ''} {person.last_name or ''}".strip()
+    address = (person.email or "").strip() or (person.username or "").strip()
+    return ", ".join(part for part in (name, address) if part) or None
 
 
 def build_entity_list(user: User, archived: str = "all") -> list[dict]:
@@ -166,7 +171,8 @@ def build_entity_list(user: User, archived: str = "all") -> list[dict]:
             # Owner, 2026-12-08: a company still onboarding opens only for the person who started it
             # (its subscriber) or a superuser; minty-web draws everyone else's row unclickable.
             "can_set_up": row.id not in locked_ids,
-            # The subscriber's name, else their address, on a row the person may not open; else null.
+            # The subscriber's "name, address" (address alone without a name) on a row the person may
+            # not open; else null.
             "setup_contact": _contact(subscribers.get(row.subscriber_user_id)) if row.id in locked_ids else None,
             "created_at": row.created_at.astimezone(UTC).isoformat(),
             "last_viewed_at": seen.astimezone(UTC).isoformat() if seen else None,
