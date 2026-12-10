@@ -140,10 +140,51 @@ def test_continue_after_the_refusal_is_the_sign_up_by_code(db):
     assert TermsConsent.objects.filter(user_id=person.id, terms_version=LIVE, source="signup_otp").exists()
 
 
-def test_a_username_alone_does_not_open_login_mode(db):
-    person = make_user("x@other.test")
-    User.objects.filter(id=person.id).update(username="handle@test.com")
-    assert ask(Client(), "handle@test.com", mode="login").status_code == 404
+def v2_user(username="Handle@Test.com", *, agreed=True):
+    """An account loaded from v2: no ``email``, the address only in ``username``."""
+    person = make_user("x@other.test", agreed=agreed)
+    User.objects.filter(id=person.id).update(email=None, username=username)
+    return User.objects.get(id=person.id)
+
+
+def test_a_username_alone_opens_login_mode_and_signs_in(db):
+    """Owner, 2026-12-10: ``username`` is an identity too - a v2 account (no ``email``) logs in."""
+    person = v2_user()
+    client = Client()
+    assert ask(client, "handle@test.com", mode="login").status_code == 200
+    verified = verify(client, "handle@test.com")
+    assert verified.status_code == 200, verified.json()
+    assert follow_handoff(client, verified)["Location"] == "/index"
+    assert client.session["user_id"] == str(person.id)
+
+
+ALREADY = {"status": "error", "message": "You already have an account. Log in instead.", "action": "login"}
+
+
+@pytest.mark.parametrize("column", ["email", "xero_email", "username"])
+def test_sign_up_mode_refuses_an_address_that_has_an_account(db, column):
+    person = make_user("someone@other.test")
+    User.objects.filter(id=person.id).update(**{column: "Owner@Test.com"})
+    if column == "username":
+        User.objects.filter(id=person.id).update(email=None)
+    resp = ask(Client(), " owner@test.com ", mode="signup")
+    assert (resp.status_code, resp.json()) == (409, ALREADY)
+    assert not EmailOtp.objects.exists() and mail.outbox == []  # nothing sent
+    assert ask(Client(), "stranger@test.com", mode="signup").status_code == 200  # a new address is fine
+
+
+@pytest.mark.parametrize("by", ["email", "username"])
+def test_signing_up_an_address_that_has_an_account_signs_nobody_in(db, by):
+    """The server's own guard: names (a sign-up) for a taken address, even with no ``mode``."""
+    person = make_user("owner@test.com", agreed=False) if by == "email" else v2_user("OWNER@test.com", agreed=False)
+    client = Client()
+    assert ask(client, "owner@test.com").status_code == 200
+    resp = verify(client, "owner@test.com", first_name="Sam", last_name="Same", terms_accepted=True,
+                  terms_version=LIVE)
+    assert (resp.status_code, resp.json()) == (409, ALREADY)
+    assert "user_id" not in client.session
+    assert not TermsConsent.objects.filter(user_id=person.id).exists()
+    assert User.objects.count() == 1
 
 
 def test_a_non_english_address_is_refused_before_anything(db):

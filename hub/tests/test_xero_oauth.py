@@ -457,6 +457,29 @@ def test_xero_sign_up_makes_the_account_records_the_terms_and_signs_in(db, xero)
     assert again.status_code == 410 and User.objects.count() == 1
 
 
+def test_a_xero_login_held_only_as_a_v2_username_signs_in(db, xero):
+    """Owner, 2026-12-10: a v2 account (no ``email``, the address in ``username``) is someone."""
+    person = make_user("x@other.test")
+    User.objects.filter(id=person.id).update(email=None, username="Old.Owner@Test.com")
+    xero.email = "old.owner@test.com"
+    client = Client()
+    resp = callback(client, state_of(client.get("/xero_auth")))
+    assert "xero_signup" not in resp["Location"], resp["Location"]
+    assert client.session["user_id"] == str(person.id) and User.objects.count() == 1
+
+
+def test_a_xero_sign_up_for_an_address_taken_meanwhile_is_refused(db, xero):
+    xero.email = "new.person@test.com"
+    key = xero_signup_key(Client(), xero)
+    make_user("New.Person@test.com")  # signed up by code in another tab after the login was held
+    client = Client()
+    resp = post_json(client, "/auth/xero/signup", {"key": key, "first_name": "Nia", "last_name": "New",
+                                                    "terms_accepted": True, "terms_version": LIVE})
+    assert (resp.status_code, resp.json()) == (409, {
+        "status": "error", "message": "You already have an account. Log in instead.", "action": "login"})
+    assert "user_id" not in client.session and User.objects.count() == 1
+
+
 @pytest.mark.parametrize("body, sentence", [
     ({"first_name": "", "last_name": "New", "terms_accepted": True},
      "The first name is still empty. Add your first name to continue."),

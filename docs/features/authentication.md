@@ -17,8 +17,8 @@ One `user` row per person (minty-db's `User`). The columns that matter:
 
 | Column | Meaning |
 |---|---|
-| `username` | the email address the account was made with; also matched when an invitation checks who is accepting |
-| `email`, `xero_email` | the two identity columns: every sign-in resolves a person by either, case-insensitively (`hub/email_signin.resolve_user_by_email`) |
+| `username` | the email address the account was made with; an identity column too since 2026-12-10 (owner: a v2 account may have no `email`, its address only here); also matched when an invitation checks who is accepting |
+| `email`, `xero_email` | identity columns: every sign-in and sign-up resolves a person by `email`, `xero_email` or `username`, case-insensitively, an `email`/`xero_email` match winning over a `username` one (`hub/email_signin.resolve_user_by_email`; `hub/public.py`'s invitation check uses the same function) |
 | `password` | a random hash for code and Xero sign-ups. **Nothing reads it** (password sign-in and reset went 2026-10-20) |
 | `approved` | the sign-in gate: an unapproved account is not signed in by code (403), a cookie naming one is emptied, and the hub's door refuses its token. Accepting an invitation sets it (`hub/invitations.accept_invitation`) |
 | `system_role` | `normal` / `admin` / `superadmin` (`minty_db.enums.SystemRole`); the code still calls the last one *superuser* (`hub/policy.py`) |
@@ -55,8 +55,12 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    <sentence>` at INFO (a 429 lock at WARNING) and no Django "Not Found: <path>" warning, since
    2026-11-27; never the address. Since 2026-11-26 the sign-in page asks, and Continue opens
    `/signup` with the address filled in - names, Terms, a new code, then the account), by the same rule verify signs
-   in by (`resolve_user_by_email`: `user.email` or `user.xero_email`; a `username` alone does
-   not count). A 6-digit code, valid **3 minutes** (the user, 2026-12-08; it was 60 s and
+   in by (`resolve_user_by_email`: `user.email`, `user.xero_email` or `user.username`). In
+   sign-up mode (`mode: "signup"`, 2026-12-10) it is the other way round: an address that
+   already has an account is refused before a code is sent - 409 "You already have an account.
+   Log in instead." with `action: "login"` - and the page asks, with Log in opening `/login` with
+   the address. With an invitation neither mode applies (the invitation is its own check). A
+   request with no mode sends a code to any address. A 6-digit code, valid **3 minutes** (the user, 2026-12-08; it was 60 s and
    people missed it), resend cooldown 60 s; a resend deletes the earlier code at once, so only the
    newest one signs in (an older one answers "Invalid code." and counts as a try), and the sign-in
    page's 3-minute countdown starts again. Failed tries carry across
@@ -70,7 +74,10 @@ site (`hub/session.safe_internal_path`) and drains the flashed messages into a s
    agreement in the same transaction (source `signup_otp`, or `signup_invite` when an invitation
    rode along; only the LIVE version, ticked, is recorded). A new address with no name answers
    404 "please sign up". An unapproved account with no invitation is 403. The answer carries a
-   hand-off URL, with the page's `next` (checked) parked in it.
+   hand-off URL, with the page's `next` (checked) parked in it. A sign-up (`mode: "signup"`, or
+   a first and last name with no invitation) for an address that already has an account is
+   refused with the same 409 as request-code: nobody is signed in and no consent is recorded
+   (2026-12-10; before, it signed the existing person in).
 3. `GET /auth/email/handoff?h=` - the same-origin landing that sets the cookie: the sign-in page
    talks to this service from another origin, so the verify answer carries the hand-off URL.
    **Single use (2026-11-06):** verify parks the hand-off as a pending `django_session` row
@@ -112,6 +119,11 @@ The page asks "You haven't signed up yet" (minty-web's `ConfirmDialog`):
 - Cancel: `POST /auth/xero/signup-cancel {key}` drops the parked login (200 even when it has
   already gone).
 
+An address that got an account while the login was parked is refused at
+`/auth/xero/signup` with the same 409 "You already have an account" (2026-12-10), never signed in.
+A Xero login whose address is only an account's `username` (a v2 account) is that person and is
+signed in, not parked.
+
 A missing, forged, used or expired key is 410 "That Xero sign-in has timed out. Log in with Xero
 again to continue." An invitee new to Minty is still made an account at the callback (section
 2.3): the invitation is the yes.
@@ -143,7 +155,9 @@ invite from its address bar and hands it to `/login/confirm` in sessionStorage (
 ### Sign-up
 `GET/POST /register` makes nothing - it forwards to the hub's `/signup`
 (`hub_login_url(mode="signup")`, so the mode is the PATH, never a query parameter), and sign-up
-runs through the code path above. The sign-up's one "Terms and Privacy" tick records the
+runs through the code path above. Sign-up is for a new address only (2026-12-10): an address
+with an account (`email`, `xero_email` or `username`) is refused at request-code and at
+verify-code, and at `/auth/xero/signup` (409, `action: "login"`). The sign-up's one "Terms and Privacy" tick records the
 Terms (`terms_version`) and, when the page sends `privacy_version`, the Privacy Policy (sources
 `signup_otp` / `signup_invite` / `signup_xero`), with the account in one transaction, and its
 `marketing` box as the first marketing choice (source `signup`); a page from before the T&C rework

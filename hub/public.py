@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 
-from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed
 from minty_db.models import Invitation, User
 
@@ -71,11 +70,10 @@ def legal_current(request: HttpRequest) -> HttpResponse:
 
 
 def _user_by_email(address: str | None) -> User | None:
-    """Flask's ``resolve_user_by_email``: either identity column, case-insensitively."""
-    normalized = (address or "").strip().lower()
-    if not normalized:
-        return None
-    return User.objects.filter(Q(email__iexact=normalized) | Q(xero_email__iexact=normalized)).first()
+    """``email_signin.resolve_user_by_email``, the one rule (imported here: that module imports this one)."""
+    from hub.email_signin import resolve_user_by_email
+
+    return resolve_user_by_email(address)
 
 
 def invite_terms_status(request: HttpRequest) -> HttpResponse:

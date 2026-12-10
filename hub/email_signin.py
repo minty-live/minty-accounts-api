@@ -39,7 +39,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.db.models.functions import Lower
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from minty_db.models import EmailOtp, User
@@ -65,6 +65,7 @@ SOURCE_SIGNUP_INVITE = "signup_invite"
 SOURCE_SIGNUP_XERO = "signup_xero"
 PBKDF2_ITERATIONS = 600_000
 NOT_SIGNED_UP = "You haven't signed up yet. Click Continue to start sign-up."
+ALREADY_SIGNED_UP = "You already have an account. Log in instead."
 XERO_SIGNUP_SALT = "xero-signup"
 XERO_SIGNUP_MAX_AGE = 10 * 60
 XERO_SIGNUP_GONE = "That Xero sign-in has timed out. Log in with Xero again to continue."
@@ -97,12 +98,17 @@ def check_code(stored: str, code: str) -> bool:
 
 
 def resolve_user_by_email(address: str | None) -> User | None:
-    """The one person owning ``address`` on either identity column (``email`` or ``xero_email``)."""
+    """The one person owning ``address``, case-insensitively, on an identity column: ``email``,
+    ``xero_email`` or ``username`` (owner, 2026-12-10: a v2 account has no ``email``, its address
+    is in ``username``). An ``email``/``xero_email`` match wins over a ``username`` one."""
     normalized = (address or "").strip().lower()
     if not normalized:
         return None
-    return (User.objects.annotate(_email=Lower("email"), _xero=Lower("xero_email"))
-            .filter(Q(_email=normalized) | Q(_xero=normalized)).first())
+    by_identity = Q(_email=normalized) | Q(_xero=normalized)
+    return (User.objects.annotate(_email=Lower("email"), _xero=Lower("xero_email"), _username=Lower("username"))
+            .filter(by_identity | Q(_username=normalized))
+            .annotate(_rank=Case(When(by_identity, then=Value(0)), default=Value(1), output_field=IntegerField()))
+            .order_by("_rank", "id").first())
 
 
 def _lock_remaining(otp: EmailOtp | None) -> int:
@@ -278,12 +284,23 @@ def email_request_code(request: HttpRequest) -> HttpResponse:
     if data.get("mode") == "login" and ("@" not in email or resolve_user_by_email(email) is None):
         # The page asks (Continue opens the sign-up with this address); nothing is sent.
         return _answer(request, {"status": "error", "message": NOT_SIGNED_UP, "action": "signup"}, 404)
+    if data.get("mode") == "signup" and not _text(data, "invite") and resolve_user_by_email(email) is not None:
+        # Sign-up is for a new address only (2026-12-10): the page offers the log-in; nothing is sent.
+        return _already_signed_up(request)
     if (invite := _text(data, "invite")) and (problem := invitations.invite_error_for_email(invite, email)):
         return _error(request, problem, 400)
     ok, error = request_email_otp(email)
     if not ok:
         return _error(request, error or "Could not send a code.", 400)
     return _answer(request, {"status": "success", "message": "A code has been sent to your email."})
+
+
+def _already_signed_up(request: HttpRequest) -> HttpResponse:
+    return _answer(request, {"status": "error", "message": ALREADY_SIGNED_UP, "action": "login"}, 409)
+
+
+class AddressTaken(Exception):
+    """A sign-up for an address that already has an account."""
 
 
 UPDATED_WHILE_SIGNING_UP = ("Our Minty Terms and Conditions or Privacy Policy were updated while you were signing "
@@ -329,12 +346,12 @@ def _create_passwordless_user(request: HttpRequest, email: str, first_name: str,
                               marketing: bool | None = None) -> User | None:
     """A new approved, passwordless account, with its agreements (the Terms, the Privacy Policy)
     and its first marketing choice in the same transaction - all or nothing. ``xero``: the address
-    came from a Xero login, so it is the account's ``xero_email`` too."""
+    came from a Xero login, so it is the account's ``xero_email`` too. ``AddressTaken`` when the
+    address already has an account (never handed back: a sign-up signs nobody in)."""
+    if resolve_user_by_email(email) is not None:
+        raise AddressTaken(email)
     try:
         with transaction.atomic():
-            existing = resolve_user_by_email(email) or User.objects.filter(username=email).first()
-            if existing is not None:
-                return existing
             user = User.objects.create(id=uuid.uuid4(), email=email, username=email, first_name=first_name,
                                        last_name=last_name, password=hash_code(secrets.token_urlsafe(32)),
                                        system_role="normal", approved=True,
@@ -360,6 +377,9 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
     user, error, locked = verify_email_otp(email, _text(data, "code"))
     if error:
         return _error(request, error, 429 if locked else 400)
+    if user is not None and not invite and (data.get("mode") == "signup" or (first_name and last_name)):
+        # A sign-up (names sent) for an address that has an account: refused, not signed in.
+        return _already_signed_up(request)
     if user is not None:
         if invite and (problem := invitations.invite_error_for_email(invite, email)):
             return _error(request, problem, 400)
@@ -379,9 +399,12 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
         documents, refusal = _terms_for_signup(data)
         if refusal:
             return _error(request, refusal, 400)
-        new = _create_passwordless_user(request, email, first_name, last_name,
-                                        SOURCE_SIGNUP_INVITE if documents else None, documents,
-                                        marketing=_marketing_for_signup(data))
+        try:
+            new = _create_passwordless_user(request, email, first_name, last_name,
+                                            SOURCE_SIGNUP_INVITE if documents else None, documents,
+                                            marketing=_marketing_for_signup(data))
+        except AddressTaken:
+            return _already_signed_up(request)
         if new is None:
             return _error(request, "Could not create your account. Please contact your inviter.", 400)
         url = mint_handoff_url(request, new.id, invite=invite)
@@ -391,9 +414,12 @@ def email_verify_code(request: HttpRequest) -> HttpResponse:
     documents, refusal = _terms_for_signup(data)
     if refusal:
         return _error(request, refusal, 400)
-    new = _create_passwordless_user(request, email, first_name, last_name,
-                                    SOURCE_SIGNUP_OTP if documents else None, documents,
-                                    marketing=_marketing_for_signup(data))
+    try:
+        new = _create_passwordless_user(request, email, first_name, last_name,
+                                        SOURCE_SIGNUP_OTP if documents else None, documents,
+                                        marketing=_marketing_for_signup(data))
+    except AddressTaken:
+        return _already_signed_up(request)
     if new is None:
         return _error(request, "Could not create your account. Please try again.", 400)
     url = mint_handoff_url(request, new.id, next_path=next_path)
@@ -451,9 +477,12 @@ def xero_signup(request: HttpRequest) -> HttpResponse:
     held = _xero_signup(key, use=True)  # the single use: a second tab finds nothing
     if held is None:
         return _error(request, XERO_SIGNUP_GONE, 410)
-    new = _create_passwordless_user(request, held["email"], first_name, last_name,
-                                    SOURCE_SIGNUP_XERO if documents else None, documents, xero=True,
-                                    marketing=_marketing_for_signup(data))
+    try:
+        new = _create_passwordless_user(request, held["email"], first_name, last_name,
+                                        SOURCE_SIGNUP_XERO if documents else None, documents, xero=True,
+                                        marketing=_marketing_for_signup(data))
+    except AddressTaken:
+        return _already_signed_up(request)
     if new is None:
         return _error(request, "Could not create your account. Please try again.", 400)
     url = mint_handoff_url(request, new.id, invite=held.get("invite") or "",
