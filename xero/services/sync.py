@@ -283,9 +283,10 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
                     counts["deleted"] += 1
                 continue
             kept.setdefault(row.xero_account_id, []).append(row)
+        left = _moved_off(entity_id, org, [g for g in snapshot if g not in kept])
         for account_id, account in snapshot.items():
             group = kept.get(account_id)
-            if group is None and account_id in skip:
+            if group is None and (account_id in skip or account_id in left):
                 continue
             if group is None:
                 mine = own.pop((str(account.get("Code") or "").strip(), account.get("Type")), None)
@@ -319,6 +320,22 @@ def apply_accounts(entity_id, accounts: list[dict], org, skip: frozenset = froze
             _copy_accounts(entity_id, snapshot, org)
     logger.info("xero sync: accounts for company %s: %s", entity_id, counts)
     return counts
+
+
+def _moved_off(entity_id, org, guids: list) -> set:
+    """Of ``guids`` (Xero accounts no account of the company is on), the ones a matching moved every
+    account off (``account_change_log`` ``unlinked`` for ``org``; the user, 2026-12-11: Sales_Openrice
+    moved onto Sales_Octopus came back as a new account at the next sync, so the change looked undone
+    and new records could still go there). They stay out of the chart; the matching page still offers
+    them, and an account matched to one again brings it back."""
+    if not guids or not org:
+        return set()
+    left = set(AccountChangeLog.objects.filter(entity_id=entity_id, kind="unlinked", xero_org_id=str(org),
+                                               xero_guid__in=guids).values_list("xero_guid", flat=True))
+    if left:
+        logger.info("xero sync: company %s: %s Xero account(s) a matching moved off not added back", entity_id,
+                    len(left))
+    return left
 
 
 def _refresh_row(entity_id, row: AccountInfo, account: dict, counts: dict, renamed: list, batch, org) -> None:

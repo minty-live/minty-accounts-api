@@ -653,7 +653,12 @@ pointing at nothing.
   the sync lock and then the company row's lock, like Finish): one the change already gives to an account is not added beside
   it (`apply_accounts(skip=...)`; Finish links it), and each new one starts matched to itself
   (`_prefill_links`), so it never blocks Finish. **Every Finish starts the background sync**, a
-  change's too, so Xero's accounts arrive at once. Tests: `hub/tests/test_xero_matching.py`,
+  change's too, so Xero's accounts arrive at once. **A Xero account a matching moved every account
+  off is not added back** (the user, 2026-12-11: Sales_Openrice moved onto Sales_Octopus came back as
+  a new Sales_Openrice at Finish's sync, so the change looked undone and new records could still go
+  there): `sync.apply_accounts` skips a Xero account no account is on whose `account_change_log` has
+  an `unlinked` line for the organisation (`sync._moved_off`). The matching page still offers it, and
+  an account matched to it again brings it back. Tests: `hub/tests/test_xero_matching.py`,
   `test_xero_oauth.py` (`test_a_minty_companys_connect_keeps_every_account_and_goes_to_matching`),
   `xero/tests/test_sync.py` (the archive-not-delete cases); Postgres only.
 - **While matching** (`setup_mode` still `minty`, or a `new_accounts`/`new_org` matching), `sync.sync_company` - the sync every app asks for -

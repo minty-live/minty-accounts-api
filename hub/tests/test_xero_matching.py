@@ -1091,6 +1091,38 @@ def test_a_sync_during_a_new_organisations_matching_still_only_refreshes_the_cop
     assert XeroAccount.objects.filter(entity_id=entity.id, xero_org_id=ORG2, xero_guid="y-rent").exists()
 
 
+def test_a_xero_account_a_change_moved_off_is_not_added_back_by_the_sync(connected, xero):
+    """The user, 2026-12-11 (Sales_Openrice moved onto Sales_Octopus, the same chart): the move saved,
+    but the sync right after Finish added the Xero account it left as a NEW account, so the page showed
+    Sales_Openrice -> Sales_Openrice again and new records could still go there. A Xero account a
+    matching moved every account off stays out of Minty's chart; it is still offered on the matching
+    page, and matching an account to it again brings it back."""
+    entity, admin = connected["entity"], connected["admin"]
+    sync.sync_company(entity.id, "tok", ORG)  # Finish's background sync: Xero's other accounts come in
+    clean = connected["clean"]
+    assert AccountInfo.objects.get(id=clean.id).xero_account_id == "x-clean"
+    assert call("post", BASE + "/change", admin, entity.id).status_code == 200
+    assert _pick_in(connected, "clean", "x-print").status_code == 200
+    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
+
+    sync.sync_company(entity.id, "tok", ORG)
+
+    assert AccountInfo.objects.get(id=clean.id).xero_account_id == "x-print", "the change stays"
+    assert not AccountInfo.objects.filter(entity_id=entity.id, xero_account_id="x-clean").exists(), (
+        "the Xero account it left is not added back")
+    body = call("post", BASE + "/change", admin, entity.id).json()
+    assert not any(r["name"] == "Cleaning" for r in _rows(body).values())
+    assert any(o["name"] == "Cleaning" for o in body["options"]), "still offered to match"
+
+    # matched to it again: it is the company's again, and the sync refreshes it as any other
+    rent = connected["rent"]
+    assert _pick_in(connected, "rent", "x-clean").status_code == 200
+    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
+    sync.sync_company(entity.id, "tok", ORG)
+    assert list(AccountInfo.objects.filter(entity_id=entity.id, xero_account_id="x-clean")
+                .values_list("id", flat=True)) == [rent.id]
+
+
 def test_finishing_a_change_syncs_at_once(connected, monkeypatch):
     """The user, 2026-11-24: Finish of a change reads Xero straight away, as a first Finish does, so
     Xero's accounts don't wait for the next Settings visit."""
