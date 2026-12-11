@@ -508,7 +508,9 @@ pointing at nothing.
   link nor the same code and type; the person's pick (choosing an account, or Keep) replaces it.
   - the Xero accounts to pick from, each with `held_by` (the accounts that picked it, their names
     joined, A-Z) and `shareable` (false for a Xero BANK account: one account only);
-  - `blocking` (accounts with no pick) and `contacts` (the contacts step, below).
+  - `blocking` (accounts with no pick). `contacts` is always the empty, not-required payload
+    (`matching.NO_CONTACTS`) and `pending.contacts` false - kept so an older page still draws (no
+    contacts step since the user, 2026-12-11; below).
 
   The other routes:
   - `PATCH` `{account_id, xero_account_id | null}`: one pick, saved at once. A bank only to a bank, else
@@ -524,12 +526,11 @@ pointing at nothing.
     (`_group_of`); after the automatic picks `_align_groups` gives every member the main's, so a group
     never finishes split. `held_by` names each group once. The history stays per account
     (`account_change_log` `unlinked`/`linked`).
-  - `PATCH .../contacts` `{contact_id | slot, xero_contact_id | null, new}`: one answer of the contacts step.
   - `POST .../refresh`: Xero's accounts and contacts again. `{"throttle": true}` (the page opening) skips
     Xero when the chart was read under `SETTINGS_READ_EVERY`; the GET adds `can_edit`.
-  - `POST .../finish` and `POST .../contacts`.
-  - **Xero refusing the organisation (production, 2026-12-03):** a 403 from Xero on Refresh or on the
-    contacts route's Try again means the token no longer covers the organisation (a revoked connection,
+  - `POST .../finish`. (`PATCH`/`POST .../contacts`, the contacts step's answer and its Try again, are
+    gone - 404 - since 2026-12-11.)
+  - **Xero refusing the organisation (production, 2026-12-03):** a 403 from Xero on Refresh means the token no longer covers the organisation (a revoked connection,
     a scope gone): 409 `matching.ACCESS_LOST` with `code: "xero_reconnect"` (`sync.fetch_*`'s
     `raise_lost` → `sync.AccessLost`), and so is no Xero token at all (`NO_TOKEN`). Any other failure
     stays 502 "didn't send ... just now". Only matching asks for the 403: the connect's mirror and the
@@ -548,8 +549,8 @@ pointing at nothing.
   (A sales method named an account for a day, minty-db's unreleased v0.6; withdrawn the same day.)
 - **Finish = the replace**, one transaction.
   - **Refused (409)** while any account has no pick (`UNMATCHED`), two share a Xero BANK account (`BANK_SHARED`),
-    a pick names a Xero account or contact that is gone, or one already linked here, or the contacts
-    step has an answer missing (`CONTACTS_UNMATCHED`).
+    or a pick names a Xero account that is gone, or one already linked here. No contact holds it (the
+    user, 2026-12-11).
   - **Each picked account takes Xero's link, Xero code, name and type IN PLACE**, so every reference stays.
     Its Minty code (`code`) stays beside the Xero code (`xero_code`; the user, 2026-11-24 - Minty Code +
     Xero Code, minty-db v0.18 keeps the trigger from overwriting it). The page's rows (`read`, `read_one`)
@@ -563,39 +564,25 @@ pointing at nothing.
     writes nothing). The drafts are deleted, `setup_mode = 'xero'`, and `xero_publish_from` = today (Hong
     Kong; the day Finish ran, no longer a publish cut-off: owner 2026-11-18, any record publishes once
     Xero is connected).
-  - **The contacts step's answers go in with it, and the company is connected** at once, with the
-    first sync started.
-- **The contacts step** (the user, 2026-11-24: a step before Finish, replacing the warning after it;
-  `contact_match_draft`, minty-db v0.18). `contacts` in the page holds:
-  - each supplier not yet in the organisation (`own_suppliers`): its Xero contact, picked for it when
-    one has its name (case, spaces and punctuation ignored - `minty_shared.names`), or `new`, meaning
-    Minty puts it in Xero at its first publish (C1);
-  - each daily-closing contact still empty (`slots`: `cash_sale`, `director`, `discrepancy` - no
-    `cash_sale` when every sale is banked, none without a settings row; Xero's books need them,
-    petty-cash-api `xero_settings.PETTYCASH_SLOTS`), which always takes a Xero contact;
-  - the Xero contacts to pick from (active copies), each with `held_by`: the Minty contact linked to it
-    in THIS organisation (or with none recorded), or the supplier whose pick it is. A link to another
-    organisation holds nothing: a new organisation can carry the old one's contact ids (Xero demo
-    companies are copies of one template; Company of Friends, 2026-12-03), so suppliers may swap them,
-    and Finish lets go of the old links first (`uq_xcs_entity_contact`). **Matching never merges** (the user, 2026-11-25):
-    - a held one is never picked for a supplier: `auto_pick_contacts` skips it and `PATCH` refuses it
-      (409 `merge.CONTACT_TAKEN`, "... Merge the two in Settings first, or choose another contact.");
-    - a daily-closing slot may take it (that is no merge);
-  - and `blocking`.
-
-  At Finish:
-  - A supplier is linked (`contact_change_log`). A Xero contact another Minty contact already has
-    refuses Finish (`CONTACT_TAKEN`; one held by a deleted contact, `merge.TAKEN_BY_ARCHIVED`), nothing
-    written - the person merges the two contacts first.
-  - A slot is set to its Xero contact's row, made from the copy when there is none.
-  - **Connecting creates nothing in Xero** (owner's decisions doc C2, 2026-11-19).
-  - A change of the matches asks no contacts (`required: false`).
-  - `POST .../contacts` (Try again) is left for a company the old rules (before 2026-11-19) still hold
-    disconnected: it links by name and connects it. A name whose Xero contact another Minty contact has
-    is left unlinked, never merged.
-- **Daily closing's contacts** (production, 2026-11-23): a Minty company's daily closing had none, and
-  Publish refused after Finish. They are the contacts step's now. Finish's answer still carries
-  `pettycash_contacts_missing` (`[]` after the step).
+  - **The company is connected** at once, with the first sync started.
+- **No contacts step (the user, 2026-12-11; it ran before Finish from 2026-11-24, `contact_match_draft`).**
+  Connecting and Finish never ask about contacts. They keep syncing as before (the sync links each
+  unlinked contact to the Xero contact of its name), and publishing finds each one in Xero by name or
+  makes it there (C1; petty-cash-api `petty_cash/xero/contacts.py`, payment-request-api
+  `bills/services/contact_service.py`). **Connecting creates nothing in Xero** (owner's decisions doc
+  C2, 2026-11-19).
+  - A `new_org`/`chart_replaced` Finish lets go of every contact still linked to ANOTHER organisation
+    (`_let_go_of_old_contacts`: `xero_contact_id`, `xero_org_id`, `xero_contact_link_id` cleared, one
+    `contact_change_log` `unlinked` line each, archived ones included), so no contact keeps the old
+    organisation's Xero id; the sync links it by name, or its next publish finds or makes it.
+  - Finish clears every contact's `minty_changed_at` and deletes any `contact_match_draft` rows the
+    removed step left (the table is unused now; `C:\Github\UNUSED_COLUMNS.md`).
+  - Suppliers no longer keep a company disconnected: one the old rules (before 2026-11-19) left so is
+    connected by its next `_sync_connection` (`matching.pending` = a matching is open).
+- **Daily closing's contacts** (production, 2026-11-23): Xero's books need all three (petty-cash-api
+  `xero_settings.PETTYCASH_SLOTS`); they are set in Petty Cash Settings, not at connect (the user,
+  2026-12-11). Finish's answer still names the empty ones (`pettycash_contacts_missing`: `cash_sale`,
+  `director`, `discrepancy` - no `cash_sale` when every sale is banked, none without a settings row).
 - **The sync never deletes what is used or Minty-made** (also 2026-11-11): `sync.apply_accounts`
   archives a used (or Minty-made) account Xero dropped and leaves rows with no Xero id alone;
   `_mirror_bills` keeps bill codes with no Xero id; the connect's contact clean-up and
@@ -608,12 +595,12 @@ pointing at nothing.
   The same organisation with an active account still linked to ANOTHER organisation's copy
   (`_switch_unfinished`) → `new_org` again: a Disconnect closes a new organisation's matching but
   keeps the new organisation, and the next connect used to only sync (Company of Friends, 2026-12-03:
-  its 4000/6900 accounts deleted). The same organisation with an account not linked yet (made in Minty meanwhile), or any account or
-  contact changed in Minty while Xero was off (`minty_changed_at`, minty-db v0.21; the user, 2026-11-27:
-  a disconnected company is Minty-only) → `new_accounts`; its contacts step then also asks the marked
-  contacts linked to this organisation, each starting on its own Xero contact (`_prefill_contact_links`;
-  one kept writes nothing, "New in Xero" lets its link go), the rows say `changed_offline`, and Finish
-  clears every mark - Xero's details win at the sync right after. An account or contact archived in Minty
+  its 4000/6900 accounts deleted). The same organisation with an account not linked yet (made in Minty meanwhile), or any account
+  changed in Minty while Xero was off (`minty_changed_at`, minty-db v0.21; the user, 2026-11-27:
+  a disconnected company is Minty-only) → `new_accounts`; the rows say `changed_offline`, and Finish
+  clears every mark - Xero's details win at the sync right after. Contacts changed while Xero was off
+  open no matching (the user, 2026-12-11): a connect that opens none clears their marks
+  (`hub/xero_oauth._record`), and the sync takes Xero's names. An account or contact archived in Minty
   while disconnected (Minty's mark: `record_status` archived, Xero's status still ACTIVE) comes back at
   the sync while Xero has it (`apply_accounts` turns its pickers' rows on again; `apply_contacts`
   `restored`), as one deleted comes back as a Xero row: a connected company's chart is Xero's. A linked
@@ -642,11 +629,8 @@ pointing at nothing.
   and Xero id), clears
   the marker, resets `xero_publish_from` to today for `first`/`new_org` and keeps it for
   `new_accounts`/`change` (a record of when Finish ran, no longer a publish cut-off);
-  a change asks no contacts (nothing created in Xero). Suppliers of another organisation are the
-  contacts step's after a new organisation's connect, archived ones too while a record uses them
-  (`usage.used_contact_ids`; the user, 2026-11-25) - linked to the new organisation, still archived in
-  Minty. One answered "New in Xero" lets go of the old organisation's contact at Finish
-  (`contact_change_log` `unlinked`), so its first publish finds or makes it in the new one (C1). While a `first`, `new_accounts` or `new_org`
+  no Finish asks about contacts (nothing created in Xero); a new organisation's lets go of the old
+  organisation's contacts (above). While a `first`, `new_accounts` or `new_org`
   matching is open the sync refreshes only the copies. **While the matches are being changed** (the
   user, 2026-11-24; production: a change left open from 19 Nov kept 58 Xero accounts out of a company
   for days) the sync takes Xero's new accounts in as on any sync (`matching.sync_during_change`, under
@@ -705,8 +689,8 @@ one Xero account (the owner, 2026-12-09; a Xero BANK account one only); the acco
 Merge (route, `merge_accounts`, `combine_accounts`) is gone. Accounts merged before then keep
 `merged_into_id` and their merging-table rows, and every reader still follows them.
 
-**Matching and merging are separate (the user, 2026-11-25):** matching never merges (above: the contacts
-step, Try again, "map it now"); merging is the Settings Merge, or Minty following a merge done in Xero.
+**Matching and merging are separate (the user, 2026-11-25):** a pick never merges ("map it now"; the
+contacts step and its Try again that also refused one were removed by the user, 2026-12-11); merging is the Settings Merge, or Minty following a merge done in Xero.
 
 - **The one merge (M1-M4), `xero/services/merge.py`.** `combine_contacts` moves every record of the
   merged contact to the kept one (expenses, bills, daily closing's slots; a kept contact's bills take

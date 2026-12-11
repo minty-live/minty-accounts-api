@@ -378,7 +378,8 @@ def _sync_connection(org: Entity, access_token: str) -> None:
     except (ValueError, AttributeError):
         return
     if listed and org.status != "connected" and not matching.pending(org):
-        # Matching (Settings Phase 2): the company stays disconnected until Finish and its suppliers.
+        # Matching (Settings Phase 2): the company stays disconnected until Finish (suppliers no longer
+        # hold it - the user, 2026-12-11; one the old rules left disconnected is connected here).
         Entity.objects.filter(id=org.id).update(status="connected", last_connected_at=timezone.now())
     elif not listed and org.status != "disconnected":
         Entity.objects.filter(id=org.id).update(status="disconnected")
@@ -430,7 +431,8 @@ def _integration_page(user: User, entity_id: str) -> dict:
         # Settings Phase 2: a Minty company's connect matches its accounts first (SET-1b, frame 3).
         "setup_mode": org.setup_mode,
         "own_accounts": matching.own_accounts(org.id).count() if org.setup_mode == "minty" else 0,
-        "matching": {"accounts": matching.accounts_pending(org), "contacts": matching.contacts_pending(org),
+        # contacts: always False since the contacts step went (the user, 2026-12-11); kept for older pages
+        "matching": {"accounts": matching.accounts_pending(org), "contacts": False,
                      # why a matching is open (Phase 3): first | new_accounts | new_org | change
                      "reason": org.xero_matching},
     }

@@ -1275,3 +1275,20 @@ def test_a_plain_reconnect_to_the_same_organisation_opens_no_matching(shop, xero
     resp = callback(client, reconnect_flow(client, entity))
     assert resp["Location"] == settings_tab(entity)
     assert fresh(entity).xero_matching is None
+
+
+def test_a_reconnect_with_only_contacts_changed_offline_opens_no_matching_and_clears_their_marks(shop, xero):
+    """The user, 2026-12-11: no contacts step. Contacts added or edited while Xero was off open no
+    matching; the connect clears their marks and the sync takes Xero's names."""
+    from django.utils import timezone as tz
+
+    entity = shop["entity"]
+    Entity.objects.filter(id=entity.id).update(setup_mode="xero", xero_org_id="t-1", status="disconnected")
+    marked = XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee", source="user",
+                                            minty_changed_at=tz.now())
+    client = signed_in(shop["owner"])
+    resp = callback(client, reconnect_flow(client, entity))
+    assert resp["Location"] == settings_tab(entity)
+    assert fresh(entity).xero_matching is None
+    marked.refresh_from_db()
+    assert marked.minty_changed_at is None

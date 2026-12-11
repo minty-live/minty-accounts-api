@@ -38,7 +38,7 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.utils import timezone
-from minty_db.models import Entity, Invitation, User, UserEntity
+from minty_db.models import Entity, Invitation, User, UserEntity, XeroContactSync
 from minty_shared import logctx
 
 from core.flask_json import flask_json
@@ -367,6 +367,10 @@ def _record(entity: Entity, user: User, grant: connect.Grant, tenant_id, tenant_
             matching.begin(entity.id, grant.access_token, tenant_id, reason=reason)
         else:
             connect.mirror_on_connect(entity.id, grant.access_token, tenant_id)
+            # contacts changed while Xero was off open no matching (the user, 2026-12-11: no contacts
+            # step): their marks go, and the sync takes Xero's names. A matching's Finish clears them.
+            XeroContactSync.objects.filter(entity_id=entity.id, minty_changed_at__isnull=False).update(
+                minty_changed_at=None)
         values = {"xero_org_id": tenant_id, "xero_tenant_name": tenant_name,
                   "financial_year_end_day": fy_end[0], "financial_year_end_month": fy_end[1],
                   "last_connected_at": timezone.now(), "connected_by_user_id": user.id}

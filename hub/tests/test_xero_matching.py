@@ -4,11 +4,10 @@
 The owner's rules (Minty ``docs/modernisation/xero_optional_database.md`` §4) with the user's of
 2026-11-24: same code AND type is picked automatically; any other pair is the person's; EVERY account
 needs its own Xero account before Finish - used or not, nothing is archived and accounts are never
-merged, so two can't share one; each picked account takes Xero's link, code and name in place (its
-Minty code stays), so every reference stays; the contacts step comes before Finish - each supplier
-takes a Xero contact (the same name is picked for it) or stays new in Xero (C1: its first publish puts
-it there), each daily-closing contact still empty takes a Xero contact. Xero faked at ``requests``;
-Postgres only (the sync's lock and the schema's triggers).
+merged; each picked account takes Xero's link, code and name in place (its Minty code stays), so
+every reference stays. No contacts step (the user, 2026-12-11; it came before Finish from 2026-11-24):
+Finish asks about the accounts only, contacts keep syncing and publishing finds or makes each one in
+Xero (C1). Xero faked at ``requests``; Postgres only (the sync's lock and the schema's triggers).
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ from minty_db.models import (
 
 from hub import xero_matching
 from hub.tests.test_company import call
-from xero.services import matching, merge, sync
+from xero.services import matching, sync
 
 pytestmark = pytest.mark.skipif(not os.environ.get("MINTY_TEST_PG_URI"), reason="Postgres only")
 
@@ -184,23 +183,6 @@ def _rows(body):
     return {r["name"]: r for g in body["groups"] for r in g["rows"]}
 
 
-def _contact_copy(guid, org=ORG):
-    from minty_db.models import XeroContact
-
-    return XeroContact.objects.get(xero_guid=guid, xero_org_id=org)
-
-
-def _answer(m, body):
-    return call("patch", BASE + "/contacts", m["admin"], m["entity"].id, body)
-
-
-def _answer_slots(m):
-    """Daily closing's three contacts, each a Xero contact (one person may be two of them)."""
-    for slot, guid in (("cash_sale", "c-walkin"), ("director", "c-ada"), ("discrepancy", "c-ada")):
-        resp = _answer(m, {"slot": slot, "xero_contact_id": str(_contact_copy(guid).id)})
-        assert resp.status_code == 200, (slot, resp.content)
-
-
 # ---- begin and the page ------------------------------------------------------------------------------
 
 
@@ -241,7 +223,6 @@ def test_two_accounts_may_share_one_xero_account_and_finish_keeps_both(minty, xe
     assert option["held_by"] == "Salaries - Full Time, Salaries - Part Time" and option["shareable"] is True
     _match_accounts(minty, skip=("wages_pt",))
     assert _pick(minty, "wages_pt", "x-wages").status_code == 200
-    _answer_slots(minty)
     done = call("post", BASE + "/finish", minty["admin"], minty["entity"].id)
     assert done.status_code == 200, done.content
     both = AccountInfo.objects.filter(id__in=[minty["wages_ft"].id, minty["wages_pt"].id])
@@ -379,13 +360,12 @@ def _match_accounts(m, skip=()):
 
 
 def _match_everything(m):
+    """Every account matched: all Finish asks (no contacts step since the user, 2026-12-11)."""
     _match_accounts(m)
-    _answer_slots(m)
 
 
 def test_finish_is_refused_while_any_account_has_no_match_used_or_not(minty):
     _match_accounts(minty, skip=("unused",))
-    _answer_slots(minty)
     resp = call("post", BASE + "/finish", minty["admin"], minty["entity"].id)
     assert resp.status_code == 409
     assert resp.json()["error"] == matching.UNMATCHED.format(n=1)
@@ -398,7 +378,8 @@ def test_finish_links_each_account_in_place_keeps_its_minty_code_and_logs(minty,
     resp = call("post", BASE + "/finish", minty["admin"], minty["entity"].id)
     assert resp.status_code == 200, resp.content
     body = resp.json()
-    assert (body["connected"], body["failed_contacts"], body["pettycash_contacts_missing"]) == (True, [], [])
+    assert (body["connected"], body["failed_contacts"]) == (True, [])
+    assert body["pettycash_contacts_missing"] == ["cash_sale", "director", "discrepancy"]
 
     entity = Entity.objects.get(id=minty["entity"].id)
     assert (entity.setup_mode, entity.status) == ("xero", "connected")
@@ -454,177 +435,62 @@ def test_finish_relabels_every_bill_line_published_ones_too(minty, xero):
     assert (published.xero_account_code, draft.xero_account_code) == ("477", "478")
 
 
-# ---- suppliers ---------------------------------------------------------------------------------------
+# ---- suppliers: no contacts step (the user, 2026-12-11) -----------------------------------------------
+# Matching asks about the accounts only. Contacts keep syncing as before; publishing finds each one in
+# Xero by name, or makes it there (C1). Daily closing's three contacts are set in Petty Cash Settings.
 
 
-def test_the_contacts_step_picks_the_same_name_and_asks_for_the_rest(minty, xero):
-    """The contacts step (the user, 2026-11-24): each supplier with a Xero contact of its name (case,
-    spaces and punctuation ignored) has it picked; the others are asked - a Xero contact, or new in
-    Xero (C1: its first publish puts it there; connecting creates nothing in Xero, C2)."""
+def test_a_minty_company_finishes_with_its_accounts_alone_no_contacts_asked(minty, xero):
     entity = minty["entity"]
-    abc = XeroContactSync.objects.create(entity_id=entity.id, name="  abc   supplies ", source="user")
-    new = XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee Trading Co.", source="user")
-    bill = Bill.objects.create(entity_id=entity.id, reference="B-ABC", contact_id=abc.id, contact_name=abc.name)
-    call("post", BASE + "/refresh", minty["admin"], entity.id)  # contacts made after the connect
-    _match_everything(minty)
-
-    contacts = call("get", BASE, minty["admin"], entity.id).json()["contacts"]
-    suppliers = {r["name"]: r for r in contacts["suppliers"]}
-    assert suppliers["  abc   supplies "]["pick"] == {"xero_contact_id": str(_contact_copy("c-abc").id),
-                                                       "auto": True, "new": False}
-    assert suppliers["Wing Lee Trading Co."]["pick"] is None
-    assert contacts["blocking"] == 1 and contacts["required"] is True
-
-    resp = call("post", BASE + "/finish", minty["admin"], entity.id)
-    assert resp.status_code == 409 and resp.json()["error"] == matching.CONTACTS_UNMATCHED.format(n=1)
-    assert Entity.objects.get(id=entity.id).setup_mode == "minty", "nothing written"
-
-    assert _answer(minty, {"contact_id": str(new.id), "new": True}).status_code == 200
-    body = call("post", BASE + "/finish", minty["admin"], entity.id).json()
-    assert (body["connected"], body["failed_contacts"]) == (True, [])
-    abc.refresh_from_db()
-    # Xero's name at the link, never a silent flip at the next sync (the user, 2026-11-27)
-    assert (abc.xero_contact_id, abc.name) == ("c-abc", "ABC Supplies")
-    assert Bill.objects.get(id=bill.id).contact_name == "ABC Supplies", "its bills relabelled at once"
-    assert XeroContactSync.objects.get(id=new.id).xero_contact_id is None, "new in Xero at its first publish"
-    logs = list(ContactChangeLog.objects.filter(entity_id=entity.id).values_list("kind", "before_name", "after_name"))
-    assert logs == [("linked", "  abc   supplies ", "ABC Supplies")]
-    assert Entity.objects.get(id=entity.id).status == "connected"
-
-
-def test_a_xero_contact_another_contact_has_is_never_picked_or_merged(minty, xero):
-    """Matching and merging are separate (the user, 2026-11-25): a Xero contact another Minty contact
-    already has - linked to it, or picked for another supplier - is shown as held, never picked for a
-    supplier, and Finish never merges; the person merges the two contacts first."""
-    from minty_db.models import MintyMerge
-
-    entity = minty["entity"]
-    held = XeroContactSync.objects.create(entity_id=entity.id, name="ABC (old)", xero_contact_id="c-abc",
-                                          xero_org_id=ORG)
-    same_name = XeroContactSync.objects.create(entity_id=entity.id, name="ABC Supplies", source="user")
-    other = XeroContactSync.objects.create(entity_id=entity.id, name="Supplies of ABC", source="user")
-    third = XeroContactSync.objects.create(entity_id=entity.id, name="Walk in", source="user")
-    call("post", BASE + "/refresh", minty["admin"], entity.id)
-    _match_everything(minty)
-
-    contacts = call("get", BASE, minty["admin"], entity.id).json()["contacts"]
-    suppliers = {r["name"]: r for r in contacts["suppliers"]}
-    assert suppliers["ABC Supplies"]["pick"] is None, "the same name, but ABC (old) has it: not picked for it"
-    options = {o["name"]: o["held_by"] for o in contacts["options"]}
-    assert options["ABC Supplies"] == "ABC (old)" and options["Ada Director"] is None
-
-    resp = _answer(minty, {"contact_id": str(other.id), "xero_contact_id": str(_contact_copy("c-abc").id)})
-    assert resp.status_code == 409
-    assert resp.json()["error"] == merge.CONTACT_TAKEN.format(name="ABC (old)")
-
-    walkin = str(_contact_copy("c-walkin").id)
-    assert _answer(minty, {"contact_id": str(third.id), "xero_contact_id": walkin}).status_code == 200
-    resp = _answer(minty, {"contact_id": str(other.id), "xero_contact_id": walkin})
-    assert (resp.status_code, resp.json()["error"]) == (409, merge.CONTACT_TAKEN.format(name="Walk in"))
-    assert {o["name"]: o["held_by"] for o in call("get", BASE, minty["admin"], entity.id).json()["contacts"][
-        "options"]}["Walk-in Customer"] == "Walk in"
-
-    # a pick that got there anyway (an older page) is refused at Finish, nothing written
-    ContactMatchDraft.objects.create(entity_id=entity.id, contact_id=same_name.id,
-                                     xero_contact_id=_contact_copy("c-abc").id)
-    assert _answer(minty, {"contact_id": str(other.id), "new": True}).status_code == 200
-    resp = call("post", BASE + "/finish", minty["admin"], entity.id)
-    assert (resp.status_code, resp.json()["error"]) == (409, merge.CONTACT_TAKEN.format(name="ABC (old)"))
-    assert Entity.objects.get(id=entity.id).setup_mode == "minty"
-    assert not MintyMerge.objects.filter(entity_id=entity.id).exists()
-    held.refresh_from_db()
-    assert held.merged_into_id is None
-
-
-def test_the_daily_closing_contacts_are_asked_before_finish_and_set(minty, xero):
-    """Production, 2026-11-23: a Minty company's daily closing had no contacts (Minty's rules need
-    none); Xero's need three, and Publish then refused. They are the contacts step's now."""
-    entity = minty["entity"]
+    supplier = XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee Trading Co.", source="user")
     _match_accounts(minty)
-    contacts = call("get", BASE, minty["admin"], entity.id).json()["contacts"]
-    assert [r["slot"] for r in contacts["slots"]] == ["cash_sale", "director", "discrepancy"]
-    resp = call("post", BASE + "/finish", minty["admin"], entity.id)
-    assert resp.status_code == 409 and resp.json()["error"] == matching.CONTACTS_UNMATCHED.format(n=3)
 
-    _answer_slots(minty)
+    page = call("get", BASE, minty["admin"], entity.id).json()
+    assert page["contacts"] == matching.NO_CONTACTS and page["pending"]["contacts"] is False
     resp = call("post", BASE + "/finish", minty["admin"], entity.id)
+
     assert resp.status_code == 200, resp.content
-    settings = EntityPettycashSettings.objects.get(entity_id=entity.id)
-    walkin = XeroContactSync.objects.get(entity_id=entity.id, xero_contact_id="c-walkin")
-    ada = XeroContactSync.objects.get(entity_id=entity.id, xero_contact_id="c-ada")
-    assert (settings.cash_sale_contact_id, settings.director_contact_id, settings.discrepancy_contact_id) == (
-        walkin.id, ada.id, ada.id)
-    assert walkin.xero_org_id == ORG and walkin.name == "Walk-in Customer"
-    assert resp.json()["pettycash_contacts_missing"] == []
+    body = resp.json()
+    assert (body["connected"], body["failed_contacts"]) == (True, [])
+    assert body["pettycash_contacts_missing"] == ["cash_sale", "director", "discrepancy"], (
+        "said, never asked: Petty Cash Settings sets them")
+    company = Entity.objects.get(id=entity.id)
+    assert (company.setup_mode, company.status) == ("xero", "connected")
+    supplier.refresh_from_db()
+    assert (supplier.xero_contact_id, supplier.xero_org_id, supplier.name) == (None, None, "Wing Lee Trading Co."), (
+        "untouched: its first publish finds or makes it in Xero")
+    assert not ContactChangeLog.objects.filter(entity_id=entity.id).exists()
+    assert not ContactMatchDraft.objects.filter(entity_id=entity.id).exists()
 
 
-def test_the_contacts_step_leaves_out_what_daily_closing_doesnt_need(minty, xero):
-    entity = minty["entity"]
-    Entity.objects.filter(id=entity.id).update(uses_sales_cash=False)
-    slots = call("get", BASE, minty["admin"], entity.id).json()["contacts"]["slots"]
-    assert [r["slot"] for r in slots] == ["director", "discrepancy"], "every sale banked: no cash-sale contact"
-
-    person = XeroContactSync.objects.create(entity_id=entity.id, name="Ada", xero_contact_id="c-ada", xero_org_id=ORG)
-    EntityPettycashSettings.objects.filter(entity_id=entity.id).update(director_contact_id=person.id,
-                                                                       discrepancy_contact_id=person.id)
-    assert call("get", BASE, minty["admin"], entity.id).json()["contacts"]["slots"] == []
-
-    EntityPettycashSettings.objects.filter(entity_id=entity.id).delete()
-    assert call("get", BASE, minty["admin"], entity.id).json()["contacts"]["slots"] == [], "no daily closing"
-
-
-def test_a_contacts_answer_must_be_one_this_step_asks(minty, xero):
-    entity, xero_id = minty["entity"], str(_contact_copy("c-ada").id)
-    resp = _answer(minty, {"slot": "director", "new": True})
-    assert (resp.status_code, resp.json()["error"]) == (400, matching.SLOT_NEEDS_XERO)
-    assert _answer(minty, {"slot": "tips", "xero_contact_id": xero_id}).status_code == 404
-    import uuid as _uuid
-
-    assert _answer(minty, {"contact_id": str(_uuid.uuid4()), "xero_contact_id": xero_id}).status_code == 404
-    assert _answer(minty, {"slot": "director", "xero_contact_id": str(_uuid.uuid4())}).status_code == 400
-    assert _answer({**minty, "admin": minty["cashier"]}, {"slot": "director", "xero_contact_id": xero_id}
-                   ).status_code == 403
-    assert _answer(minty, {"slot": "director", "xero_contact_id": xero_id}).status_code == 200
-    assert _answer(minty, {"slot": "director", "xero_contact_id": None}).status_code == 200, "cleared"
-    assert call("get", BASE, minty["admin"], entity.id).json()["contacts"]["slots"][1]["pick"] is None
-
-
-def test_try_again_never_merges_a_supplier_into_the_contact_that_has_its_xero_contact(minty, xero):
-    """The old rules' Try again links by name; a Xero contact another Minty contact already has stays
-    with it - the supplier is left unlinked, never merged (the user, 2026-11-25)."""
-    from minty_db.models import MintyMerge
-
-    entity = minty["entity"]
-    _match_everything(minty)
-    call("post", BASE + "/finish", minty["admin"], entity.id)
-    held = XeroContactSync.objects.create(entity_id=entity.id, name="ABC (old)", xero_contact_id="c-abc",
-                                          xero_org_id=ORG)
-    abc = XeroContactSync.objects.create(entity_id=entity.id, name="ABC Supplies", source="user")
-    Entity.objects.filter(id=entity.id).update(status="disconnected")  # as the old rule left it
-
-    retry = call("post", BASE + "/contacts", minty["admin"], entity.id)
-    assert retry.status_code == 200, retry.content
-    abc.refresh_from_db()
-    held.refresh_from_db()
-    assert (abc.xero_contact_id, abc.merged_into_id, held.merged_into_id) == (None, None, None)
-    assert not MintyMerge.objects.filter(entity_id=entity.id).exists()
-
-
-def test_a_company_the_old_rule_left_disconnected_is_connected_by_try_again(minty, xero):
-    """Before 2026-11-19 Finish kept a company disconnected until every supplier was in Xero. Try
-    again (the contacts route) links by name and connects it, creating nothing."""
-    entity = minty["entity"]
-    stuck = XeroContactSync.objects.create(entity_id=entity.id, name="Star Ferry Logistics", source="user")
-    call("post", BASE + "/refresh", minty["admin"], entity.id)
-    _match_everything(minty)
-    assert _answer(minty, {"contact_id": str(stuck.id), "new": True}).status_code == 200
-    call("post", BASE + "/finish", minty["admin"], entity.id)
-    Entity.objects.filter(id=entity.id).update(status="disconnected")  # as the old rule left it
-
-    retry = call("post", BASE + "/contacts", minty["admin"], entity.id).json()
-    assert (retry["connected"], retry["failed_contacts"]) == (True, [])
-    assert XeroContactSync.objects.get(id=stuck.id).xero_contact_id is None
+def test_a_new_organisations_finish_lets_go_of_every_contact_of_the_old_one(connected, xero, monkeypatch):
+    """No contact keeps the old organisation's Xero id: the sync links it by name in the new one, or
+    its next publish finds or makes it there. Each let-go is logged ``unlinked``."""
+    entity, admin = connected["entity"], connected["admin"]
+    abc = _old_org_contact(connected, "ABC Supplies", "c-abc", used=True)
+    old = _old_org_contact(connected, "Old Supplier", "c-old", archived=True)
+    _contacts_to_new_org(xero)
+    _to_new_org(connected, xero, monkeypatch)
+    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
+    resp = call("post", BASE + "/finish", admin, entity.id)
+    assert resp.status_code == 200, resp.content
+    for contact, guid in ((abc, "c-abc"), (old, "c-old")):
+        contact.refresh_from_db()
+        assert (contact.xero_contact_id, contact.xero_org_id, contact.xero_contact_link_id) == (None, None, None)
+        log = ContactChangeLog.objects.get(contact_id=contact.id)
+        assert (log.kind, log.xero_guid, log.xero_org_id, log.before_name) == ("unlinked", guid, ORG, contact.name)
     assert Entity.objects.get(id=entity.id).status == "connected"
+
+
+def test_a_contact_changed_offline_alone_opens_no_matching(connected, xero):
+    """The user, 2026-12-11: a contact added or edited while Xero was off is no reason to match - the
+    reconnect only connects (the connect clears the marks: test_xero_oauth)."""
+    entity = connected["entity"]
+    XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee Trading", source="user",
+                                   minty_changed_at=timezone.now())
+    XeroContactSync.objects.create(entity_id=entity.id, name="ABC Supplies Ltd", source="xero", xero_contact_id="c-abc",
+                                   xero_org_id=ORG, minty_changed_at=timezone.now())
+    assert _reconnect(connected, xero) is None
 
 
 def test_the_integration_page_says_matching_is_pending(minty):
@@ -842,7 +708,6 @@ def test_a_new_organisation_is_matched_from_scratch_and_older_records_stay_behin
     assert _rows(body)["Rent"]["pick"]["xero_account_id"] == str(_copy_in("y-rent", ORG2).id), "same code and type"
 
     assert body["blocking"] == 0, "every account's Xero code and type is in the new organisation"
-    assert body["contacts"]["blocking"] == 0, "each contact of the old organisation by its name"
     assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
     resp = call("post", BASE + "/finish", admin, entity.id)
     assert resp.status_code == 200, resp.content
@@ -933,73 +798,6 @@ def _old_org_contact(m, name, guid, *, archived=False, used=False):
 
 def _contacts_to_new_org(xero):
     xero.contacts = [{**c, "ContactID": c["ContactID"].replace("c-", "d-")} for c in xero.contacts]
-
-
-def test_a_new_organisation_also_asks_for_an_archived_contact_a_record_uses(connected, xero, monkeypatch):
-    """The user, 2026-11-25: a supplier archived in Minty that a record still uses is in the contacts
-    step too, so no record keeps a contact of the old organisation."""
-    entity, admin = connected["entity"], connected["admin"]
-    abc = _old_org_contact(connected, "ABC Supplies", "c-abc", archived=True, used=True)
-    _contacts_to_new_org(xero)
-    body = _to_new_org(connected, xero, monkeypatch)
-    suppliers = {r["name"]: r for r in body["contacts"]["suppliers"]}
-    assert suppliers["ABC Supplies"]["pick"]["xero_contact_id"] == str(_contact_copy("d-abc", ORG2).id)
-    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
-    resp = call("post", BASE + "/finish", admin, entity.id)
-    assert resp.status_code == 200, resp.content
-    abc.refresh_from_db()
-    assert (abc.xero_contact_id, abc.xero_org_id, abc.record_status) == ("d-abc", ORG2, "archived"), (
-        "linked to the new organisation; still archived in Minty")
-
-
-def test_a_new_organisation_leaves_out_an_archived_contact_nothing_uses(connected, xero, monkeypatch):
-    _old_org_contact(connected, "ABC Supplies", "c-abc", archived=True)
-    _contacts_to_new_org(xero)
-    body = _to_new_org(connected, xero, monkeypatch)
-    assert "ABC Supplies" not in {r["name"] for r in body["contacts"]["suppliers"]}
-
-
-def test_a_contact_of_the_old_organisation_answered_new_lets_go_of_its_old_link(connected, xero, monkeypatch):
-    """"New in Xero" for a supplier of the old organisation: its old Xero contact is let go at Finish (logged
-    ``unlinked``), so its first publish finds or makes it in the new organisation (C1) - never the old id."""
-    entity, admin = connected["entity"], connected["admin"]
-    wing = _old_org_contact(connected, "Wing Lee Trading", "c-wing", used=True)
-    _contacts_to_new_org(xero)
-    _to_new_org(connected, xero, monkeypatch)
-    assert _answer(connected, {"contact_id": str(wing.id), "new": True}).status_code == 200
-    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
-    resp = call("post", BASE + "/finish", admin, entity.id)
-    assert resp.status_code == 200, resp.content
-    wing.refresh_from_db()
-    assert (wing.xero_contact_id, wing.xero_org_id) == (None, None)
-    log = ContactChangeLog.objects.get(contact_id=wing.id)
-    assert (log.kind, log.xero_guid, log.xero_org_id) == ("unlinked", "c-wing", ORG)
-
-
-def test_a_new_organisation_with_the_old_ones_contact_ids_lets_the_matches_be_swapped(connected, xero, monkeypatch):
-    """A new organisation can carry the old one's contact ids (Xero demo companies are copies of one
-    template - Company of Friends, 2026-12-03). A link to the OLD organisation holds nothing in the new
-    one: the suppliers are being matched again here, so two of them may swap Xero contacts."""
-    entity, admin = connected["entity"], connected["admin"]
-    xero.contacts = [*xero.contacts, {"ContactID": "c-wing", "Name": "Wing Lee Trading", "ContactStatus": "ACTIVE"}]
-    abc = _old_org_contact(connected, "ABC Supplies", "c-abc", used=True)
-    wing = _old_org_contact(connected, "Wing Lee Trading", "c-wing")
-    body = _to_new_org(connected, xero, monkeypatch)  # same contact ids in the new organisation
-    options = {o["name"]: o for o in body["contacts"]["options"]}
-    assert options["ABC Supplies"]["held_by"] in (None, "ABC Supplies")
-
-    assert _answer(connected, {"contact_id": str(wing.id), "xero_contact_id": None}).status_code == 200
-    resp = _answer(connected, {"contact_id": str(abc.id), "xero_contact_id": str(_contact_copy("c-wing", ORG2).id)})
-    assert resp.status_code == 200, resp.content
-    resp = _answer(connected, {"contact_id": str(wing.id), "xero_contact_id": str(_contact_copy("c-abc", ORG2).id)})
-    assert resp.status_code == 200, resp.content
-    assert _pick_in(connected, "petty", "y-pc", ORG2).status_code == 200
-    resp = call("post", BASE + "/finish", admin, entity.id)
-    assert resp.status_code == 200, resp.content
-    abc.refresh_from_db()
-    wing.refresh_from_db()
-    assert (abc.xero_contact_id, abc.xero_org_id) == ("c-wing", ORG2)
-    assert (wing.xero_contact_id, wing.xero_org_id) == ("c-abc", ORG2)
 
 
 def test_a_disconnect_during_a_new_organisations_matching_asks_again_at_the_next_connect(connected, xero,
@@ -1242,9 +1040,8 @@ def test_disconnecting_during_the_first_matching_goes_back_to_minty_on_its_own(m
 
 def test_a_disconnected_company_with_a_minty_only_supplier_is_not_matching(connected):
     """Production, 2026-11-23: a connected company disconnected and its Integration card still said
-    "Matching isn't finished". A supplier added in Minty stays out of Xero until a publish (C1), so
-    the contacts step must only count while someone's Xero connection is in place - a Disconnect,
-    which keeps the organisation, ends it."""
+    "Matching isn't finished". A supplier added in Minty stays out of Xero until a publish (C1), and
+    no contact keeps a matching open (the user, 2026-12-11: no contacts step) - connected or not."""
     entity, admin = connected["entity"], connected["admin"]
     XeroContactSync.objects.create(entity_id=entity.id, name="Star Ferry Logistics", source="user")
     page = call("get", "/api/me/company/integration", admin, entity.id).json()
@@ -1256,7 +1053,6 @@ def test_a_disconnected_company_with_a_minty_only_supplier_is_not_matching(conne
     assert (str(entity.xero_org_id), entity.status, entity.setup_mode) == (ORG, "disconnected", "xero")
     page = call("get", "/api/me/company/integration", admin, entity.id).json()
     assert page["matching"] == {"accounts": False, "contacts": False, "reason": None}
-    assert call("post", BASE + "/contacts", admin, entity.id).status_code == 409
 
 
 def test_disconnecting_while_changing_the_matches_keeps_the_organisation(connected):
@@ -1292,7 +1088,6 @@ def test_a_reconnect_with_a_new_minty_account_shows_every_account_matched_ones_p
     assert body["guessed"] == 1
     assert _rows(body)["Rent"]["pick"]["xero_account_id"] == str(_copy("x-rent").id), "prefilled"
     assert _rows(body)["Rent"]["pick"]["guess"] is False
-    assert body["contacts"]["blocking"] == 0
 
     connected["extra"] = extra
     assert _pick(connected, "extra", "x-meals").status_code == 200
@@ -1349,61 +1144,9 @@ def test_a_linked_account_changed_offline_opens_the_matching_on_its_own_xero_acc
     assert not AccountInfo.objects.filter(entity_id=entity.id, minty_changed_at__isnull=False).exists()
 
 
-def test_a_linked_contact_changed_offline_is_asked_on_its_own_xero_contact(connected, xero):
-    entity, admin = connected["entity"], connected["admin"]
-    abc = XeroContactSync.objects.create(entity_id=entity.id, name="ABC Supplies Ltd", source="xero",
-                                         xero_contact_id="c-abc", xero_org_id=ORG,
-                                         xero_contact_link_id=_contact_copy("c-abc").id,
-                                         minty_changed_at=timezone.now())
-    assert _reconnect(connected, xero) == "new_accounts", "a contact alone opens the matching"
-
-    contacts = call("get", BASE, admin, entity.id).json()["contacts"]
-    suppliers = {r["name"]: r for r in contacts["suppliers"]}
-    assert suppliers["ABC Supplies Ltd"]["pick"] == {"xero_contact_id": str(_contact_copy("c-abc").id),
-                                                     "auto": True, "new": False}
-    assert suppliers["ABC Supplies Ltd"]["changed_offline"] is True
-    held = {o["name"]: o["held_by"] for o in contacts["options"]}
-    assert held["ABC Supplies"] == "ABC Supplies Ltd", "its own pick, not a contact outside the step"
-    assert contacts["blocking"] == 0
-
-    before = ContactChangeLog.objects.filter(entity_id=entity.id).count()
-    resp = call("post", BASE + "/finish", admin, entity.id)
-    assert resp.status_code == 200, resp.content
-    abc.refresh_from_db()
-    assert (abc.xero_contact_id, abc.minty_changed_at) == ("c-abc", None)
-    assert ContactChangeLog.objects.filter(entity_id=entity.id).count() == before, "a kept link writes nothing"
-
-
-def test_a_linked_contact_changed_offline_may_go_to_xero_as_a_new_one(connected, xero):
-    entity, admin = connected["entity"], connected["admin"]
-    abc = XeroContactSync.objects.create(entity_id=entity.id, name="ABC Trading", source="xero",
-                                         xero_contact_id="c-abc", xero_org_id=ORG, minty_changed_at=timezone.now())
-    _reconnect(connected, xero)
-    assert _answer(connected, {"contact_id": str(abc.id), "new": True}).status_code == 200
-    assert call("post", BASE + "/finish", admin, entity.id).status_code == 200
-    abc.refresh_from_db()
-    assert (abc.xero_contact_id, abc.xero_org_id) == (None, None), "Minty puts it in Xero at its first publish"
-    assert ContactChangeLog.objects.filter(contact_id=abc.id).values_list("kind", flat=True).get() == "unlinked"
-
-
-def test_an_unlinked_contact_added_offline_opens_the_matching(connected, xero):
-    entity = connected["entity"]
-    XeroContactSync.objects.create(entity_id=entity.id, name="Wing Lee Trading", source="user",
-                                   minty_changed_at=timezone.now())
-    assert _reconnect(connected, xero) == "new_accounts"
-
-
 # ---- Xero refuses the organisation (production, 2026-12-03) -------------------------------------
 # A 403 means the token no longer covers the organisation (a revoked connection, a scope gone): the
 # person connects again. Any other failure is Xero being away: try again later.
-
-
-def _left_disconnected(m):
-    """Finished, then left disconnected as the old rule did - the contacts route's Try again."""
-    _match_everything(m)
-    call("post", BASE + "/finish", m["admin"], m["entity"].id)
-    XeroContactSync.objects.create(entity_id=m["entity"].id, name="ABC Supplies", source="user")
-    Entity.objects.filter(id=m["entity"].id).update(status="disconnected")
 
 
 @pytest.mark.parametrize("endpoint", ["/Accounts", "/Contacts"])
@@ -1422,24 +1165,6 @@ def test_refresh_when_xero_refuses_the_organisation_asks_to_connect_again(minty,
     resp = call("post", BASE + "/refresh", minty["admin"], minty["entity"].id)
     assert resp.status_code == 409
     assert resp.json() == {"error": matching.ACCESS_LOST, "code": matching.RECONNECT}
-
-
-def test_try_again_when_xero_is_away_is_a_502(minty, xero):
-    _left_disconnected(minty)
-    xero.refuse["/Contacts"] = 500
-    resp = call("post", BASE + "/contacts", minty["admin"], minty["entity"].id)
-    assert resp.status_code == 502 and resp.json() == {"error": matching.CONTACTS_UNANSWERED}
-
-
-def test_try_again_when_xero_refuses_the_organisation_asks_to_connect_again(minty, xero):
-    """Production, 2026-12-03 (Company of Friends): Xero answered 403 on /Contacts and the person
-    was told Xero was unreachable - twice."""
-    _left_disconnected(minty)
-    xero.refuse["/Contacts"] = 403
-    resp = call("post", BASE + "/contacts", minty["admin"], minty["entity"].id)
-    assert resp.status_code == 409
-    assert resp.json() == {"error": matching.ACCESS_LOST, "code": matching.RECONNECT}
-    assert Entity.objects.get(id=minty["entity"].id).status == "disconnected", "nothing changed"
 
 
 def test_no_xero_token_asks_to_connect_again_too(minty, xero, monkeypatch):
@@ -1553,7 +1278,6 @@ def _shared_first_match(m):
                       ("rent", "x-rent"), ("sales", "x-sales"), ("director", "x-dir"), ("clean", "x-clean"),
                       ("unused", "x-lic")):
         assert _pick(m, row, guid).status_code == 200, row
-    _answer_slots(m)
     assert call("post", BASE + "/finish", m["admin"], m["entity"].id).status_code == 200
 
 

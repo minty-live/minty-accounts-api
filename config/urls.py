@@ -93,8 +93,6 @@ urlpatterns = [
          name="company_xero_matching_refresh"),
     path("api/me/company/xero/matching/finish", xero_matching.company_xero_matching_finish,
          name="company_xero_matching_finish"),
-    path("api/me/company/xero/matching/contacts", xero_matching.company_xero_matching_contacts,
-         name="company_xero_matching_contacts"),
     path("api/me/company/xero/matching/change", xero_matching.company_xero_matching_change,
          name="company_xero_matching_change"),
     path("api/me/company/xero/matching/cancel", xero_matching.company_xero_matching_cancel,

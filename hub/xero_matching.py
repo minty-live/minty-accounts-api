@@ -11,13 +11,10 @@ Each is the hub's door plus ``?entity=`` and a permission, as the Integration ta
   (``hub/transport.py`` ``METHODS``) allows no PUT, so a browser never sent one.
 - ``POST /api/me/company/xero/matching/refresh``: Xero's accounts read again; ``{"throttle": true}``
   (the page opening) skips Xero when they were read under 2 minutes ago.
-- ``PATCH /api/me/company/xero/matching/contacts`` ``{contact_id | slot, xero_contact_id | null, new}``:
-  one answer of the contacts step (the user, 2026-11-24) - a supplier's Xero contact or new in Xero,
-  a daily-closing contact's Xero contact; saved at once.
-- ``POST /api/me/company/xero/matching/finish``: the replace with the contacts step's answers, then
-  connected; answers ``{connected, failed_contacts, pettycash_contacts_missing}`` with the page.
-- ``POST /api/me/company/xero/matching/contacts``: Try again for a company the old rules left
-  disconnected (suppliers linked by name).
+- ``POST /api/me/company/xero/matching/finish``: the replace, then connected; answers ``{connected,
+  failed_contacts, pettycash_contacts_missing}`` with the page. No contacts are asked: the contacts
+  step (``.../matching/contacts``, PATCH an answer, POST Try again) was removed by the user, 2026-12-11 -
+  contacts keep syncing and publishing finds or makes each one in Xero.
 - ``POST /api/me/company/xero/matching/change``: change the matches (Phase 3, 2026-11-12) - a connected
   company's page again, prefilled; ``POST .../cancel`` leaves a change, nothing changed.
 """
@@ -47,21 +44,6 @@ def _token(entity_id):
     if token is None:
         raise matching.Refused(matching.NO_TOKEN, 409, matching.RECONNECT)
     return token
-
-
-def _finish_suppliers(request: HttpRequest, user, entity_id) -> HttpResponse:
-    """Try again's suppliers (the old rules), then - when every one is in Xero - connected, and the
-    first sync."""
-    from hub.xero_oauth import start_background_sync
-
-    access_token, org = _token(entity_id)
-    failed = matching.link_suppliers(entity_id, access_token, org, user.id)
-    if not failed:
-        matching.complete(entity_id)
-        start_background_sync(entity_id, access_token, org, "Xero matching")
-    entity = Entity.objects.get(id=entity_id)
-    return respond(request, {**matching.read(entity), "connected": not failed, "failed_contacts": failed,
-                             "pettycash_contacts_missing": matching.pettycash_contacts_missing(entity_id)})
 
 
 def company_xero_matching(request: HttpRequest) -> HttpResponse:
@@ -118,8 +100,8 @@ def company_xero_matching_finish(request: HttpRequest) -> HttpResponse:
     from hub.xero_oauth import start_background_sync
 
     if not changing:
-        # The contacts step's answers went in with the accounts (the user, 2026-11-24): connected now.
-        # A change of the matches is about the accounts, and the company stayed connected.
+        # Connected now: no contacts are asked (the user, 2026-12-11). A change of the matches is about
+        # the accounts, and the company stayed connected.
         matching.complete(entity_id)
     # Either way Xero is read at once (the user, 2026-11-24: after a change too, so Xero's accounts
     # don't wait for the next Settings visit).
@@ -132,40 +114,6 @@ def company_xero_matching_finish(request: HttpRequest) -> HttpResponse:
     entity = Entity.objects.get(id=entity_id)
     return respond(request, {**matching.read(entity), "connected": True, "failed_contacts": [],
                              "pettycash_contacts_missing": matching.pettycash_contacts_missing(entity_id)})
-
-
-def company_xero_matching_contacts(request: HttpRequest) -> HttpResponse:
-    if request.method == "PATCH":
-        early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE, NO_EDIT)
-        if early is not None:
-            return early
-        data = _body(request)
-        contact_id, slot = data.get("contact_id"), data.get("slot")
-        xero_contact_id, new = data.get("xero_contact_id"), data.get("new", False)
-        if (contact_id is None) == (slot is None) or not isinstance(new, bool) or (
-                slot is not None and not isinstance(slot, str)):
-            return refuse(request, matching.CONTACT_NOT_OWN, 400)
-        if contact_id is not None and _uuid(contact_id) is None:
-            return refuse(request, matching.CONTACT_NOT_OWN, 400)
-        if xero_contact_id is not None and _uuid(xero_contact_id) is None:
-            return refuse(request, matching.NOT_A_CONTACT, 400)
-        try:
-            return respond(request, matching.pick_contact(
-                entity_id, user.id, contact_id=contact_id and _uuid(contact_id), slot=slot,
-                xero_contact_id=xero_contact_id and _uuid(xero_contact_id), new=new))
-        except matching.Refused as refusal:
-            return refuse(request, refusal.message, refusal.status, refusal.code)
-    if request.method not in ("POST", "OPTIONS"):
-        return refuse(request, "Method not allowed", 405)
-    early, user, entity_id = _open(request, Permission.XERO_SETTINGS_UPDATE, NO_EDIT)
-    if early is not None:
-        return early
-    if not matching.contacts_pending(Entity.objects.get(id=entity_id)):
-        return refuse(request, matching.NOT_PENDING, 409)
-    try:
-        return _finish_suppliers(request, user, entity_id)
-    except matching.Refused as refusal:
-        return refuse(request, refusal.message, refusal.status, refusal.code)
 
 
 def _change_route(request: HttpRequest, act) -> HttpResponse:

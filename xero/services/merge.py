@@ -9,9 +9,10 @@ and the AI readers never suggest it. No new record is made and Xero is not touch
 ``minty_merge`` keeps the merge (from, to, who, when, why) and ``minty_merge_record`` every record
 that moved, so each one's original can always be found (M2); there is no undo in the app (M4).
 
-Matching and merging are separate (the user, 2026-11-25): matching never merges - a Xero contact
-another Minty contact already has is refused there (``CONTACT_TAKEN``), and the person merges the two
-first. The merge itself (M3) is run by:
+Matching and merging are separate (the user, 2026-11-25): a person's pick of a Xero contact another
+Minty contact already has is refused (``CONTACT_TAKEN``), and the person merges the two first (the
+matching page's contacts step that also refused it was removed by the user, 2026-12-11). The merge
+itself (M3) is run by:
 - the Settings Merge (``hub/company_chart.py``) - ``merge_contacts``, reason ``user``: several ticked
   contacts absorbed into the one kept, always one of them; while Xero is connected only contacts not in
   Xero (one in Xero is merged in Xero first, ``MERGE_IN_XERO``). While it is not, contacts linked to Xero
@@ -179,7 +180,7 @@ def relink_contact(entity_id, contact_id, xero_guid: str, user_id, *, reason: st
     (``merged_in_xero``, at publish or at the sync, no prompt) or the one the person picked (``user``,
     "map it now"). When that Xero contact is already a different Minty contact: following Xero's merge,
     the two are merged - the records move to that one and the merge is kept in the merging table; a
-    person's pick is refused (``CONTACT_TAKEN``) - matching never merges (the user, 2026-11-25).
+    person's pick is refused (``CONTACT_TAKEN``) - a pick never merges (the user, 2026-11-25).
     Raises ``Refused``."""
     from minty_db.models import Entity, XeroContact
 

@@ -25,15 +25,13 @@ the Xero code (``xero_code``; minty-db v0.18); the bill codes and bill lines fol
 every change is logged (``account_change_log``, one batch); ``setup_mode`` becomes ``xero`` and
 ``xero_publish_from`` today (the day Finish ran; no longer a publish cut-off - owner, 2026-11-18).
 
-**Contacts** (the user, 2026-11-24: a step before Finish, not a warning after it). Each supplier not
-yet in the organisation takes a Xero contact (the one of its name is picked for it -
-``minty_shared.names``) or stays new: Minty puts it in Xero at its first publish (C1; connecting
-creates nothing in Xero, C2). Each daily-closing contact still empty takes a Xero contact (Xero's
-books need all three; ``pettycash_contacts_missing``). Picks save at once (``contact_match_draft``),
-Finish is refused while one has no answer, and Finish applies them in its transaction: linked
-(``contact_change_log``) and the daily-closing slots set. Matching never merges (the user,
-2026-11-25): a Xero contact another Minty contact already has is shown held and refused
-(``merge.CONTACT_TAKEN``) - the person merges the two contacts first.
+**Contacts are not matched** (the user, 2026-12-11: the contacts step of 2026-11-24 is removed).
+Connecting and Finish never ask about contacts: they keep syncing as before (the sync links each by
+name), and publishing finds each one in Xero by name or makes it there (C1; connecting creates nothing
+in Xero, C2). Daily closing's three contacts are set in Petty Cash Settings; Finish's answer still says
+which are empty (``pettycash_contacts_missing``). A new organisation's Finish lets go of every contact
+still linked to the old one (logged ``unlinked`` in ``contact_change_log``). ``contact_match_draft`` is
+no longer written (Finish deletes any left over).
 
 **Phase 3 (owner, 2026-11-12).** ``entities.xero_matching`` (minty-db v0.6) marks an open matching
 and why: ``first`` (the above), ``new_accounts`` (a reconnect to the same organisation found accounts
@@ -76,10 +74,8 @@ from minty_db.models import (
     EntityBillAccountXero,
     EntityPettycashSettings,
     XeroAccount,
-    XeroContact,
     XeroContactSync,
 )
-from minty_shared import names
 
 from xero.services import bill_text, sync, usage
 from xero.services.connect import MirrorFailed
@@ -123,11 +119,6 @@ UNMATCHED = (
 BANK_TAKEN = "{other} already has that Xero bank account, and a bank account is matched to one account only. " \
     "Choose a different one."
 BANK_SHARED = "A Xero bank account is matched to one account only. Choose a different one for each."
-CONTACTS_UNMATCHED = "Contacts still to choose: {n}. Choose a Xero contact for each one to finish."
-CONTACT_NOT_OWN = "That contact isn't one to choose here. Reload the page and try again."
-NOT_A_CONTACT = "Choose one of your Xero contacts."
-SLOT_NEEDS_XERO = "Daily closing needs a contact that's in Xero. Choose one from the list."
-CONTACT_GONE = "Some of the Xero contacts you picked are no longer in Xero. Refresh from Xero and pick again."
 PICK_GONE = "Some of the Xero accounts you picked are no longer in Xero. Refresh from Xero and pick again."
 NOT_PENDING = "This entity has nothing to match with Xero."
 NOT_OWN = "That account isn't one to match. Reload the page and try again."
@@ -138,7 +129,9 @@ ALREADY_OPEN = "Finish the matching that's already open before changing the matc
 NOT_CHANGING = "There's no change of matches to cancel."
 #: Why a matching is open (``entities.xero_matching``).
 REASONS = ("first", "new_accounts", "new_org", "change", "chart_replaced")
-CONTACTS_UNANSWERED = "Xero didn't send your contacts just now. Mind trying again in a moment?"
+#: The page's ``contacts`` since the contacts step went (the user, 2026-12-11): nothing to ask. Kept in
+#: this shape so a page from before still draws.
+NO_CONTACTS = {"required": False, "suppliers": [], "slots": [], "options": [], "blocking": 0}
 #: Xero answered 403 (production, 2026-12-03): connecting again is the way on, not waiting.
 ACCESS_LOST = "Xero no longer lets Minty read this organisation. Connect to Xero again to carry on."
 #: The refusal's ``code`` when connecting to Xero again is the way on (minty-web shows Connect to Xero).
@@ -170,29 +163,13 @@ def own_accounts(entity_id):
     ).exclude(record_status="archived")
 
 
-def own_suppliers(entity_id, org=None):
-    """The company's suppliers still to link: active, not combined away, with no Xero id - or, given
-    the current organisation, one of another organisation (Phase 3: a new organisation), archived ones
-    included while a record uses them (the user, 2026-11-25: no record keeps the old organisation's)."""
-    unlinked = Q(xero_contact_id__isnull=True) | Q(xero_contact_id="")
-    active = XeroContactSync.objects.filter(entity_id=entity_id, merged_into__isnull=True)
-    if not org:
-        return active.exclude(record_status="archived").filter(unlinked)
-    other_org = Q(xero_org_id__isnull=False) & ~Q(xero_org_id=str(org))
-    archived_in_use = (Q(record_status="archived") & other_org & ~Q(xero_contact_id="")
-                       & Q(xero_contact_id__isnull=False) & Q(id__in=usage.used_contact_ids(entity_id)))
-    return active.filter((~Q(record_status="archived") & (unlinked | other_org)) | archived_in_use)
-
-
 def changed_offline(entity_id):
-    """The accounts and contacts changed in Minty while Xero was off (``minty_changed_at``; the user,
-    2026-11-27): a disconnected company is Minty-only, so its rows - linked ones too - are added and
-    edited there; the reconnect's matching asks about them and Finish clears the mark."""
-    accounts = AccountInfo.objects.filter(entity_id=entity_id, minty_changed_at__isnull=False,
-                                          merged_into__isnull=True).exclude(record_status="archived")
-    contacts = XeroContactSync.objects.filter(entity_id=entity_id, minty_changed_at__isnull=False,
-                                              merged_into__isnull=True).exclude(record_status="archived")
-    return accounts, contacts
+    """The accounts changed in Minty while Xero was off (``minty_changed_at``; the user, 2026-11-27): a
+    disconnected company is Minty-only, so its rows - linked ones too - are added and edited there; the
+    reconnect's matching asks about them and Finish clears the mark. Contacts changed meanwhile open no
+    matching (the user, 2026-12-11: no contacts step); the connect or Finish clears their marks."""
+    return AccountInfo.objects.filter(entity_id=entity_id, minty_changed_at__isnull=False,
+                                      merged_into__isnull=True).exclude(record_status="archived")
 
 
 def _active_accounts(entity_id):
@@ -220,8 +197,9 @@ def scope_accounts(entity_id, org, reason):
 def needs_matching(entity: Entity, tenant_id=None, access_token=None) -> str | None:
     """Why a connect to ``tenant_id`` must match first, or None (the mirror, as before): the company
     keeps its books in Minty with its own accounts (``first``); it had another organisation
-    (``new_org``); or, the same organisation, accounts were made in Minty meanwhile, or accounts or
-    contacts were added or changed while Xero was off (``new_accounts``; the user, 2026-11-27); or,
+    (``new_org``); or, the same organisation, accounts were made in Minty meanwhile, or accounts were
+    added or changed while Xero was off (``new_accounts``; the user, 2026-11-27 - contacts no longer
+    count, 2026-12-11); or,
     given ``access_token``, Xero's chart no longer has an account the company's accounts are on
     (``chart_replaced``; the owner, 2026-12-09 - the Xero copies are refreshed to tell)."""
     if entity.setup_mode == "minty" and own_accounts(entity.id).exists():
@@ -233,8 +211,7 @@ def needs_matching(entity: Entity, tenant_id=None, access_token=None) -> str | N
     if _switch_unfinished(entity.id, tenant_id):
         return "new_org"
     if entity.setup_mode == "xero":
-        accounts, contacts = changed_offline(entity.id)
-        if own_accounts(entity.id).exists() or accounts.exists() or contacts.exists():
+        if own_accounts(entity.id).exists() or changed_offline(entity.id).exists():
             return "new_accounts"
     if access_token:
         _fill_copies(entity.id, access_token, tenant_id)
@@ -272,19 +249,10 @@ def accounts_pending(entity: Entity) -> bool:
     return entity.xero_matching in REASONS
 
 
-def contacts_pending(entity: Entity) -> bool:
-    """The accounts are matched (Finish ran: ``xero_publish_from`` set, no matching open) and some
-    suppliers aren't in this organisation yet, so the company is still disconnected - while someone's
-    Xero connection is in place (``connected_by_user_id``, set by the connect). A Disconnect clears it
-    and keeps the organisation: that company is disconnected, not matching (production, 2026-11-23)."""
-    return (entity.setup_mode == "xero" and bool(entity.xero_org_id) and entity.status != "connected"
-            and entity.connected_by_user_id is not None
-            and not entity.xero_matching and entity.xero_publish_from is not None
-            and own_suppliers(entity.id, entity.xero_org_id).exists())
-
-
 def pending(entity: Entity) -> bool:
-    return accounts_pending(entity) or contacts_pending(entity)
+    """A matching is open. Suppliers keep no company disconnected any more (the user, 2026-12-11): one
+    the old rules left so is connected by its next sync (``hub/company.py`` ``_sync_connection``)."""
+    return accounts_pending(entity)
 
 
 def _minty_type(account: AccountInfo) -> str | None:
@@ -486,142 +454,6 @@ def auto_fill(entity_id, org, reason="first") -> int:
     return made
 
 
-# ---- the contacts step ----------------------------------------------------------------------------------
-
-
-def contact_scope(entity_id, org, reason) -> tuple[list, list[str]]:
-    """What the contacts step asks (the user, 2026-11-24): the suppliers not yet in ``org`` and daily
-    closing's contacts still empty. A change of the matches is about the accounts: it asks nothing."""
-    if reason == "change" or not org:
-        return [], []
-    _accounts, marked = changed_offline(entity_id)
-    suppliers = own_suppliers(entity_id, org) | marked.filter(xero_org_id=str(org))
-    return list(suppliers.distinct().order_by("name", "id")), pettycash_contacts_missing(entity_id)
-
-
-def _contact_copies(entity_id, org) -> list[XeroContact]:
-    return list(XeroContact.objects.filter(entity_id=entity_id, xero_org_id=str(org), status="ACTIVE")
-                .order_by("name", "xero_guid"))
-
-
-def _contact_drafts(entity_id, suppliers, slots) -> tuple[dict, dict]:
-    """The contacts step's picks still in its scope: by supplier, and by daily-closing slot."""
-    ids = {s.id for s in suppliers}
-    by_contact, by_slot = {}, {}
-    for draft in ContactMatchDraft.objects.filter(entity_id=entity_id):
-        if draft.contact_id in ids:
-            by_contact[draft.contact_id] = draft
-        elif draft.slot in slots:
-            by_slot[draft.slot] = draft
-    return by_contact, by_slot
-
-
-def _drop_stale_contact_drafts(entity_id, org, reason) -> None:
-    suppliers, slots = contact_scope(entity_id, org, reason)
-    by_contact, by_slot = _contact_drafts(entity_id, suppliers, slots)
-    keep = [d.id for d in (*by_contact.values(), *by_slot.values())]
-    ContactMatchDraft.objects.filter(entity_id=entity_id).exclude(id__in=keep).delete()
-
-
-def _holders(entity_id, org):
-    """The Minty contacts that hold a Xero contact of ``org``: linked to that organisation (or to none
-    recorded, the older links). A link to ANOTHER organisation holds nothing here - its contact is being
-    matched again in this step, and a new organisation can carry the old one's contact ids (Xero demo
-    companies are copies of one template: Company of Friends, 2026-12-03)."""
-    return XeroContactSync.objects.filter(entity_id=entity_id).filter(
-        Q(xero_org_id=str(org)) | Q(xero_org_id__isnull=True))
-
-
-def _held_contacts(entity_id, org, suppliers, by_contact) -> tuple[dict, dict]:
-    """Who already has each Xero contact (matching and merging are separate - the user, 2026-11-25):
-    by Xero id, the Minty contact linked to it (outside the step); by copy id, the supplier whose pick
-    it is. Such a contact is never picked for another supplier - the person merges the two first."""
-    in_scope = {s.id for s in suppliers}
-    linked = {r.xero_contact_id: r for r in _holders(entity_id, org).exclude(
-        xero_contact_id__isnull=True).exclude(xero_contact_id="").exclude(id__in=in_scope)}
-    names_of = {s.id: s.name for s in suppliers}
-    picked = {d.xero_contact_id: names_of[cid] for cid, d in by_contact.items() if d.xero_contact_id}
-    return linked, picked
-
-
-def _prefill_contact_links(entity_id, org, reason) -> int:
-    """Each contact the step asks that is already linked to one of ``org``'s Xero contacts (changed
-    while Xero was off; the user, 2026-11-27) starts on it, as ``_prefill_links`` does for accounts.
-    Existing picks are kept."""
-    suppliers, slots = contact_scope(entity_id, org, reason)
-    by_contact, _ = _contact_drafts(entity_id, suppliers, slots)
-    copies = {c.xero_guid: c for c in _contact_copies(entity_id, org)}
-    taken = {d.xero_contact_id for d in by_contact.values() if d.xero_contact_id}
-    made = 0
-    for supplier in suppliers:
-        copy = copies.get(supplier.xero_contact_id or "")
-        if supplier.id not in by_contact and copy is not None and copy.id not in taken:
-            ContactMatchDraft.objects.create(entity_id=entity_id, contact_id=supplier.id, xero_contact_id=copy.id,
-                                             picked_by=None)
-            taken.add(copy.id)
-            made += 1
-    return made
-
-
-def auto_pick_contacts(entity_id, org, reason="first") -> int:
-    """Each supplier without a pick takes the Xero contact of its name (case, spaces and punctuation
-    ignored), when there is one and no other contact has it."""
-    suppliers, slots = contact_scope(entity_id, org, reason)
-    by_contact, _ = _contact_drafts(entity_id, suppliers, slots)
-    linked, picked = _held_contacts(entity_id, org, suppliers, by_contact)
-    by_name: dict = {}
-    for copy in _contact_copies(entity_id, org):
-        key = names.name_key(copy.name)
-        if key:
-            by_name.setdefault(key, copy)
-    made = 0
-    for supplier in suppliers:
-        copy = by_name.get(names.name_key(supplier.name) or None)
-        if (supplier.id not in by_contact and copy is not None and copy.xero_guid not in linked
-                and copy.id not in picked):
-            ContactMatchDraft.objects.create(entity_id=entity_id, contact_id=supplier.id, xero_contact_id=copy.id,
-                                             picked_by=None)
-            picked[copy.id] = supplier.name
-            made += 1
-    return made
-
-
-def _contacts_blocking(entity_id, org, reason) -> int:
-    suppliers, slots = contact_scope(entity_id, org, reason)
-    by_contact, by_slot = _contact_drafts(entity_id, suppliers, slots)
-    return (len(suppliers) - len(by_contact)) + (len(slots) - len(by_slot))
-
-
-def read_contacts(entity: Entity) -> dict:
-    """The contacts step: each supplier and daily-closing contact to answer, its pick, the Xero
-    contacts to pick from - each with ``held_by``, the contact that already has it (a supplier can't
-    pick one another contact has; a daily-closing slot can)."""
-    org, reason = entity.xero_org_id, entity.xero_matching
-    suppliers, slots = contact_scope(entity.id, org, reason)
-    by_contact, by_slot = _contact_drafts(entity.id, suppliers, slots)
-    linked, picked = _held_contacts(entity.id, org, suppliers, by_contact)
-
-    def held_by(copy):
-        holder = linked.get(copy.xero_guid)
-        return holder.name if holder is not None else picked.get(copy.id)
-
-    def answer(draft):
-        if draft is None:
-            return None
-        return {"xero_contact_id": str(draft.xero_contact_id) if draft.xero_contact_id else None,
-                "auto": draft.picked_by is None, "new": bool(draft.add_to_xero)}
-
-    return {
-        "required": reason != "change",
-        "suppliers": [{"contact_id": str(s.id), "name": s.name, "pick": answer(by_contact.get(s.id)),
-                       "changed_offline": s.minty_changed_at is not None} for s in suppliers],
-        "slots": [{"slot": slot, "pick": answer(by_slot.get(slot))} for slot in slots],
-        "options": [{"id": str(c.id), "name": c.name, "held_by": held_by(c)}
-                    for c in (_contact_copies(entity.id, org) if suppliers or slots else [])],
-        "blocking": (len(suppliers) - len(by_contact)) + (len(slots) - len(by_slot)),
-    }
-
-
 def _main_key(account: AccountInfo):
     """The group's main comes first: the oldest account (Petty Cash's and Payment Request's rule)."""
     return (account.created_at is None, account.created_at or 0, str(account.id))
@@ -681,7 +513,8 @@ def _align_groups(entity_id, org, reason) -> int:
 def read(entity: Entity) -> dict:
     """The matching page (frame 3): the accounts still to match first, then the matched ones in their
     groups, each with its pick or suggestion, whether a record uses it, conflicts; the Xero accounts to
-    pick from and which account has each; the contacts step."""
+    pick from and which account has each. No contacts step any more (the user, 2026-12-11):
+    ``contacts`` is ``NO_CONTACTS``, ``pending.contacts`` False."""
     org = entity.xero_org_id
     copies = _copies(entity.id, org) if org else []
     by_id = {c.id: c for c in copies}
@@ -753,8 +586,8 @@ def read(entity: Entity) -> dict:
         "guessed": guessed,
         "total": len(rows_of),
         "blocking": len(unmatched),
-        "contacts": read_contacts(entity),
-        "pending": {"accounts": accounts_pending(entity), "contacts": contacts_pending(entity),
+        "contacts": dict(NO_CONTACTS),
+        "pending": {"accounts": accounts_pending(entity), "contacts": False,
                     "reason": entity.xero_matching},
         "failed_contacts": [],
     }
@@ -792,9 +625,6 @@ def begin(entity_id, access_token, org, reason="first") -> None:
     made = _prefill_links(entity_id, org, scope) + auto_pick(entity_id, org, reason)
     made += auto_fill(entity_id, org, reason)
     _align_groups(entity_id, org, reason)
-    _drop_stale_contact_drafts(entity_id, org, reason)
-    _prefill_contact_links(entity_id, org, reason)
-    auto_pick_contacts(entity_id, org, reason)
     logger.info("xero matching: company %s began matching org %s (%s); %s picked automatically", entity_id, org,
                 reason, made)
 
@@ -931,54 +761,6 @@ def pick(entity_id, account_id, xero_account_id, user_id) -> dict:
     return read(entity)
 
 
-def pick_contact(entity_id, user_id, *, contact_id=None, slot=None, xero_contact_id=None, new=False) -> dict:
-    """Save (or, with no answer, clear) one answer of the contacts step: a supplier's Xero contact or
-    "new in Xero", or a daily-closing contact's Xero contact."""
-    from xero.services.merge import CONTACT_TAKEN, taken_by_archived
-
-    entity = _pending_entity(entity_id)
-    suppliers, slots = contact_scope(entity_id, entity.xero_org_id, entity.xero_matching)
-    contact_id = uuid.UUID(str(contact_id)) if contact_id is not None else None
-    if contact_id is not None:
-        supplier = next((s for s in suppliers if s.id == contact_id), None)
-        if supplier is None:
-            raise Refused(CONTACT_NOT_OWN, 404)
-        mine = ContactMatchDraft.objects.filter(contact_id=contact_id)
-    elif slot in slots:
-        supplier = None
-        mine = ContactMatchDraft.objects.filter(entity_id=entity_id, slot=slot)
-    else:
-        raise Refused(CONTACT_NOT_OWN, 404)
-    if new and (supplier is None or xero_contact_id is not None):
-        raise Refused(SLOT_NEEDS_XERO if supplier is None else NOT_A_CONTACT, 400)
-    copy = None
-    if xero_contact_id is not None:
-        copy = XeroContact.objects.filter(id=xero_contact_id, entity_id=entity_id, xero_org_id=str(entity.xero_org_id),
-                                          status="ACTIVE").first()
-        if copy is None:
-            raise Refused(NOT_A_CONTACT, 400)
-        holder = (_holders(entity_id, entity.xero_org_id).filter(xero_contact_id=copy.xero_guid)
-                  .exclude(id=contact_id).first())
-        if holder is not None and (holder.record_status != "active" or holder.merged_into_id is not None):
-            raise Refused(taken_by_archived(holder))
-        if supplier is not None:
-            # matching never merges (the user, 2026-11-25): another contact has it - merge the two first
-            if holder is not None:
-                raise Refused(CONTACT_TAKEN.format(name=holder.name))
-            other = (ContactMatchDraft.objects.filter(entity_id=entity_id, xero_contact_id=copy.id,
-                                                      contact_id__isnull=False).exclude(contact_id=contact_id).first())
-            if other is not None:
-                name = next((s.name for s in suppliers if s.id == other.contact_id), None)
-                raise Refused(CONTACT_TAKEN.format(name=name or "Another contact"))
-    with transaction.atomic():
-        mine.delete()
-        if copy is not None or new:
-            ContactMatchDraft.objects.create(entity_id=entity_id, contact_id=contact_id, slot=None if contact_id
-                                             else slot, xero_contact_id=copy.id if copy else None, add_to_xero=new,
-                                             picked_by=user_id)
-    return read(entity)
-
-
 def read_recently(entity_id, org) -> bool:
     """The organisation's chart was copied under ``sync.SETTINGS_READ_EVERY`` ago (every fill stamps
     each copy's ``synced_at``)."""
@@ -999,8 +781,6 @@ def refresh(entity_id, access_token, *, throttle=False) -> dict:
         _fill_copies(entity_id, access_token, entity.xero_org_id, raise_lost=True)
         auto_pick(entity_id, entity.xero_org_id, entity.xero_matching)
         _align_groups(entity_id, entity.xero_org_id, entity.xero_matching)
-        _drop_stale_contact_drafts(entity_id, entity.xero_org_id, entity.xero_matching)
-        auto_pick_contacts(entity_id, entity.xero_org_id, entity.xero_matching)
     return read(entity)
 
 
@@ -1081,10 +861,10 @@ def _link(entity_id, account: AccountInfo, copy: XeroAccount, batch, user_id) ->
 
 
 def finish(entity_id, user_id) -> dict:
-    """The replace (decision 5a's confirm), with the contacts step's answers. Refused, with nothing
-    written, while an account has no pick, two share a Xero BANK account, a pick names a Xero account
-    or contact that is gone, or a contact the step asks has no answer. Several accounts may share any
-    other Xero account (the owner, 2026-12-09)."""
+    """The replace (decision 5a's confirm). Refused, with nothing written, while an account has no
+    pick, two share a Xero BANK account, or a pick names a Xero account that is gone. Several accounts
+    may share any other Xero account (the owner, 2026-12-09). No contact is asked (the user, 2026-12-11):
+    a new organisation's Finish lets go of every contact still linked to the old one."""
     with transaction.atomic():
         sync.lock(entity_id)  # before the company row: the lock order (``sync.lock``)
         entity = Entity.objects.select_for_update().get(id=entity_id)
@@ -1113,9 +893,6 @@ def finish(entity_id, user_id) -> dict:
         banks = [d.xero_account_id for d in drafts.values() if _bank(copies[d.xero_account_id])]
         if len(set(banks)) < len(banks):
             raise Refused(BANK_SHARED)
-        contacts_left = _contacts_blocking(entity_id, entity.xero_org_id, reason)
-        if contacts_left:
-            raise Refused(CONTACTS_UNMATCHED.format(n=contacts_left))
         used = usage.used_account_ids(entity_id)
         held = list(AccountInfo.objects.filter(entity_id=entity_id, xero_account_id__in=[
             c.xero_guid for c in copies.values()]).exclude(id__in=in_scope))
@@ -1140,8 +917,11 @@ def finish(entity_id, user_id) -> dict:
             _link(entity_id, account, copies[drafts[account.id].xero_account_id], batch, user_id)
         if reason in ("new_org", "chart_replaced"):
             _let_go_of_old_links(entity_id, entity.xero_org_id, in_scope, batch, user_id)
-        contacts = _apply_contacts(entity, batch, user_id)
+            let_go = _let_go_of_old_contacts(entity_id, entity.xero_org_id, batch, user_id)
+        else:
+            let_go = 0
         AccountMatchDraft.objects.filter(entity_id=entity_id).delete()
+        ContactMatchDraft.objects.filter(entity_id=entity_id).delete()  # the removed contacts step's, if any
         # everything changed while Xero was off has now been asked about (the user, 2026-11-27)
         AccountInfo.objects.filter(entity_id=entity_id, minty_changed_at__isnull=False).update(minty_changed_at=None)
         XeroContactSync.objects.filter(entity_id=entity_id, minty_changed_at__isnull=False).update(
@@ -1151,9 +931,9 @@ def finish(entity_id, user_id) -> dict:
             # the day Finish ran (no longer a publish cut-off - owner, 2026-11-18)
             done["xero_publish_from"] = datetime.now(HK).date()
         Entity.objects.filter(id=entity_id).update(**done)
-    logger.info("xero matching: company %s finished: %s linked, contacts %s (batch %s)", entity_id, len(changing),
-                contacts, batch)
-    return {"linked": len(changing), "contacts": contacts}
+    logger.info("xero matching: company %s finished: %s linked, %s contact(s) let go of the old organisation "
+                "(batch %s)", entity_id, len(changing), let_go, batch)
+    return {"linked": len(changing), "contacts_let_go": let_go}
 
 
 def _let_go_of_old_links(entity_id, org, in_scope, batch, user_id) -> None:
@@ -1184,130 +964,26 @@ def _let_go_of_old_links(entity_id, org, in_scope, batch, user_id) -> None:
                     entity_id, account.id, old_guid)
 
 
-def _apply_contacts(entity: Entity, batch, user_id) -> dict:
-    """The contacts step's answers, in Finish's transaction: each supplier linked to its Xero contact,
-    a new one left for its first publish; each daily-closing contact set to its Xero contact's row (made
-    from the copy when there is none). A Xero contact another Minty contact already has refuses Finish -
-    matching never merges (the user, 2026-11-25)."""
-    from xero.services.merge import CONTACT_TAKEN, taken_by_archived
-
-    org = str(entity.xero_org_id)
-    suppliers, slots = contact_scope(entity.id, entity.xero_org_id, entity.xero_matching)
-    by_contact, by_slot = _contact_drafts(entity.id, suppliers, slots)
-    picked = [d.xero_contact_id for d in (*by_contact.values(), *by_slot.values()) if d.xero_contact_id]
-    copies = {c.id: c for c in XeroContact.objects.filter(id__in=picked, entity_id=entity.id, xero_org_id=org,
-                                                          status="ACTIVE")}
-    if any(i not in copies for i in picked):
-        raise Refused(CONTACT_GONE)
-    counts = {"linked": 0, "new": 0, "slots": 0}
-    # A supplier still on the old organisation's Xero contact lets go of it first: (company, Xero id) is
-    # unique, and a new organisation can carry the old one's ids, so two suppliers may swap them.
-    moving = [s.id for s in suppliers if s.xero_contact_id and s.xero_org_id != org
-              and not by_contact[s.id].add_to_xero]
-    if moving:
-        XeroContactSync.objects.filter(id__in=moving).update(xero_contact_id=None, xero_org_id=None,
-                                                             xero_contact_link_id=None)
-    for supplier in suppliers:
-        draft = by_contact[supplier.id]
-        if draft.add_to_xero:
-            counts["new"] += 1  # Minty puts it in Xero at its first publish (C1)
-            if supplier.xero_contact_id:
-                # its Xero contact is let go - the old organisation's, or this one's for a contact changed
-                # while Xero was off (the user, 2026-11-27) - so that publish never names its id
-                XeroContactSync.objects.filter(id=supplier.id).update(xero_contact_id=None, xero_org_id=None,
-                                                                      xero_contact_link_id=None)
-                ContactChangeLog.objects.create(entity_id=entity.id, contact_id=supplier.id, batch_id=batch,
-                                                kind="unlinked", before_name=supplier.name,
-                                                after_name=supplier.name, xero_org_id=supplier.xero_org_id,
-                                                xero_guid=supplier.xero_contact_id, changed_by=user_id)
-            continue
-        copy = copies[draft.xero_contact_id]
-        stored = (_holders(entity.id, org).filter(xero_contact_id=copy.xero_guid)
-                  .exclude(id=supplier.id).first())
-        if stored is not None:
-            if stored.record_status != "active" or stored.merged_into_id is not None:
-                raise Refused(taken_by_archived(stored))
-            raise Refused(CONTACT_TAKEN.format(name=stored.name))
-        if supplier.xero_contact_id == copy.xero_guid and supplier.xero_org_id == org:
-            continue  # changed while Xero was off and kept on its own Xero contact: nothing to write
-        _link_supplier(entity.id, supplier, copy.xero_guid, copy.name, org, batch, user_id, "linked")
-        counts["linked"] += 1
-    columns = dict(PETTYCASH_CONTACTS)
-    for slot in slots:
-        copy = copies[by_slot[slot].xero_contact_id]
-        holder = _holders(entity.id, org).filter(xero_contact_id=copy.xero_guid).first()
-        if holder is None:
-            holder = XeroContactSync.objects.create(entity_id=entity.id, xero_contact_id=copy.xero_guid, xero_org_id=org,
-                                                    name=copy.name[:150], xero_contact_link_id=copy.id)
-        elif holder.record_status != "active" or holder.merged_into_id is not None:
-            raise Refused(taken_by_archived(holder))
-        EntityPettycashSettings.objects.filter(entity_id=entity.id).update(**{columns[slot]: holder.id})
-        counts["slots"] += 1
-    ContactMatchDraft.objects.filter(entity_id=entity.id).delete()
-    return counts
-
-
-# ---- suppliers (frames 4, 5) ------------------------------------------------------------------------
-
-
-def _link_supplier(entity_id, supplier, guid, name, org, batch, user_id, kind) -> None:
-    copy = XeroContact.objects.filter(entity_id=entity_id, xero_org_id=str(org), xero_guid=guid).first()
-    if copy is None:
-        copy = XeroContact.objects.create(entity_id=entity_id, xero_org_id=str(org), xero_guid=guid,
-                                          name=(name or supplier.name)[:255], status="ACTIVE")
-    XeroContactSync.objects.filter(id=supplier.id).update(xero_contact_id=guid, xero_org_id=str(org),
-                                                          xero_contact_link_id=copy.id)
-    now = sync.take_xero_name(entity_id, supplier.id, supplier.name, name or copy.name)
-    ContactChangeLog.objects.create(entity_id=entity_id, contact_id=supplier.id, batch_id=batch, kind=kind,
-                                    before_name=supplier.name, after_name=now, xero_org_id=str(org),
-                                    xero_guid=guid, changed_by=user_id)
-
-
-def link_suppliers(entity_id, access_token, org, user_id) -> list[str]:
-    """Try again for a company the old rules left disconnected (before the contacts step, 2026-11-24):
-    every own supplier linked to the Xero contact of its name (case, spaces and punctuation ignored -
-    ``minty_shared.names``, the user 2026-11-23); one with no such contact stays in Minty and goes to
-    Xero at its first publish - connecting creates nothing in Xero (owner's decisions doc C2,
-    2026-11-19). One whose Xero contact another Minty contact already has stays unlinked - matching never
-    merges (the user, 2026-11-25). Each in its own transaction. Returns no names: nothing can be refused
-    (the list stays for the routes' answer)."""
-    try:
-        contacts = sync.fetch_contacts(access_token, org, raise_lost=True)
-    except sync.AccessLost:
-        raise Refused(ACCESS_LOST, 409, RECONNECT) from None
-    if contacts is None:
-        raise Refused(CONTACTS_UNANSWERED, 502)
-    with transaction.atomic():
-        sync.lock(entity_id)
-        sync._copy_contacts(entity_id, contacts, org)
-    by_name: dict = {}
-    for contact in sorted(contacts, key=lambda c: (str(c.get("ContactStatus") or "ACTIVE").upper() != "ACTIVE",
-                                                   str(c.get("ContactID") or ""))):
-        key = names.name_key(contact.get("Name"))
-        if key and contact.get("ContactID"):
-            by_name.setdefault(key, contact)
-    batch = uuid.uuid4()
-    left = 0
-    for supplier in list(own_suppliers(entity_id, org).order_by("name")):
-        match = by_name.get(names.name_key(supplier.name))
-        if match is None:
-            left += 1  # not in Xero: it goes there at its first publish
-            continue
-        guid = match["ContactID"]
-        if XeroContactSync.objects.filter(entity_id=entity_id, xero_contact_id=guid).exists():
-            left += 1  # another contact has it: the person merges the two (never matching)
-            logger.info("xero matching: company %s supplier %s left unlinked - Xero contact %s is another "
-                        "contact's", entity_id, supplier.id, guid)
-            continue
-        with transaction.atomic():
-            _link_supplier(entity_id, supplier, guid, match.get("Name"), org, batch, user_id, "linked")
-    logger.info("xero matching: company %s suppliers linked by name; %s stay in Minty until a publish", entity_id,
-                left)
-    return []
+def _let_go_of_old_contacts(entity_id, org, batch, user_id) -> int:
+    """A new organisation's Finish (the user, 2026-12-11: no contacts step): every contact still linked
+    to ANOTHER organisation lets go of that Xero contact, logged ``unlinked``. The sync then links it
+    by name in ``org``, or its next publish finds or makes it there (C1) - never the old id."""
+    rows = list(XeroContactSync.objects.filter(entity_id=entity_id, merged_into__isnull=True,
+                                               xero_contact_id__isnull=False, xero_org_id__isnull=False)
+                .exclude(xero_contact_id="").exclude(xero_org_id=str(org)))
+    if not rows:
+        return 0
+    XeroContactSync.objects.filter(id__in=[c.id for c in rows]).update(xero_contact_id=None, xero_org_id=None,
+                                                                         xero_contact_link_id=None)
+    ContactChangeLog.objects.bulk_create([
+        ContactChangeLog(entity_id=entity_id, contact_id=c.id, batch_id=batch, kind="unlinked", before_name=c.name,
+                         after_name=c.name, xero_org_id=c.xero_org_id, xero_guid=c.xero_contact_id,
+                         changed_by=user_id) for c in rows])
+    return len(rows)
 
 
 def complete(entity_id) -> None:
-    """Matching done and every supplier in Xero: the company is connected."""
+    """Matching done: the company is connected."""
     Entity.objects.filter(id=entity_id).update(status="connected", last_connected_at=timezone.now())
 
 
