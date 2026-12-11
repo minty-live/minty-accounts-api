@@ -235,6 +235,18 @@ def test_a_hand_off_to_a_sign_in_that_has_ended_tells_the_sign_in_page(shop):  #
     assert "flash" not in page  # the pop-up says it; no "Please log in" as well
 
 
+def test_an_ended_sign_in_is_said_once_then_forgotten(shop):  # noqa: F811
+    # The cookie outlives the row by a day (COOKIE_SECONDS): the door says "expired" once and drops
+    # the ended sign-in, so the next visit is the plain sign-in page, not the pop-up again.
+    client = login(Client(), shop["owner"], sid="idle-sid")
+    Session.objects.filter(session_key=session_key_for("idle-sid")).update(
+        expire_date=timezone.now() - timedelta(minutes=1))
+    door, page = door_and_sign_in_page(client, "/handoff/minty-web")
+    assert door["expired"] == ["1"] and page["expired"] == ["1"]
+    door, page = door_and_sign_in_page(client, "/handoff/minty-web")
+    assert "expired" not in door and "expired" not in page and "flash" in page
+
+
 def test_a_hand_off_with_no_sign_in_before_is_not_expired(shop):  # noqa: F811
     door, page = door_and_sign_in_page(Client(), f"/handoff/petty-cash-web?entity_id={shop['entity'].id}")
     assert "expired" not in door and "expired" not in page and "flash" in page
