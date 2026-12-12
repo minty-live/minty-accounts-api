@@ -288,8 +288,9 @@ def _reset_subscription_shop(user, hkd, functions):
     _admin(user, entity)
     # entity_billing_consent is append-only in the database (minty-db v0.29): a dev reset clears
     # its test company's rows only inside a transaction that says so (``seed`` runs in one).
-    with connection.cursor() as cursor:
-        cursor.execute("SET LOCAL minty.consent_reset = 'on'")
+    if connection.vendor == "postgresql":  # SQLite (the CI's no-Postgres run) has no trigger
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL minty.consent_reset = 'on'")
     for model in (SubscriptionTransfer, SubscriptionAuditLog, EntityBillingConsent, EntityBillingGroup,
                   EntityModuleSubscription):
         model.objects.filter(entity_id=entity.id).delete()
