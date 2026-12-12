@@ -137,7 +137,20 @@ bounces to the sign-in page (`hub_login_url`) with the token, the invited addres
 a used or expired link says so there, and someone else signed in is signed out first. The code or
 Xero sign-in then carries it (`invite=` / state `auth:invite:`): the account is made if needed,
 the address must be one the person owns, and `accept_invitation` writes the `user_entity` row,
-approves the person and marks the invitation accepted. **Into a company still onboarding (owner,
+approves the person and marks the invitation accepted. **An invitation sent with a
+subscription transfer (invite + transfer, the owner 2026-12-12; minty-db v0.32
+`subscription_transfer.invitation_id`):**
+- minty-subscription-api asks `/api/onboarding/invite` for an admin invitation with
+  `send_email: false`, so no invitation email goes out. Its transfer email carries this
+  invitation's link instead.
+- On sign-in (code or Xero), `invitations.transfer_landing` makes the same checks: pending, not
+  expired, an address the person owns.
+- It then approves the account and lands on `/handoff/minty-web?next=/subscription/subscriptions/incoming`
+  WITHOUT joining the company: accepting the transfer there accepts the invitation, as admin and
+  subscriber.
+- Once its transfer is no longer pending, the invitation is an ordinary one.
+
+**Into a company still onboarding (owner,
 2026-12-08): only the person who started the setup finishes it.** The invitee lands on the company
 list (`invitations.landing_after_accept`, both sign-ins), not in the company. Its row there is not
 a link (`can_set_up: false`), and every way into the wizard refuses them:

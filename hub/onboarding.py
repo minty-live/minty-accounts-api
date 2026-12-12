@@ -207,6 +207,14 @@ def onboarding_invite(request: HttpRequest) -> HttpResponse:
     invitation, error = invitations.create_invitation(entity_id, email, role, user.id, first_name, last_name)
     if error:
         return _respond(request, {"error": error}, 409)
+    # ``send_email: false`` - an ADMIN invitation sent with a subscription transfer
+    # (minty-subscription-api's invite + transfer, the owner 2026-12-12): the transfer's email
+    # is the only one, its button this invitation's link.
+    if payload.get("send_email") is False and role == "admin":
+        logger.info("onboarding invitation actor=%s entity=%s invitation=%s held for its transfer's email",
+                    user_id, entity_id, invitation.id)
+        return _respond(request, {"status": "success", "email_sent": False,
+                                  "invitation": _invite_payload(invitation)}, 201)
     sent = invitations.send_invitation_email(invitation, first_name=first_name, last_name=last_name)
     logger.info("onboarding invitation actor=%s entity=%s invitation=%s email_sent=%s", user_id, entity_id,
                 invitation.id, sent)

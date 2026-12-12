@@ -396,6 +396,18 @@ def test_an_invitation_is_sent_and_the_list_says_when_it_expires(invited):
     assert listed["expires_at"] and listed["expired"] is False and listed["id"] == body["invitation"]["id"]
 
 
+def test_an_admin_invitation_for_a_transfer_sends_no_email_of_its_own(invited):
+    """The owner, 2026-12-12 (invite + transfer): minty-subscription-api's transfer email is the
+    only one; ``send_email: false`` holds the invitation's. Honoured for an admin invitation only."""
+    admin, company = invited
+    resp = send(admin, company, role="admin", send_email=False)
+    assert resp.status_code == 201, resp.json()
+    assert resp.json()["email_sent"] is False and resp.json()["invitation"]["id"]
+    assert mail.outbox == []
+    resp = send(admin, company, email="other@test.com", send_email=False)  # a cashier: sent anyway
+    assert resp.json()["email_sent"] is True and mail.outbox[0].to == ["other@test.com"]
+
+
 @pytest.mark.parametrize("body, status, sentence", [
     ({"email": ""}, 400, "email and role are required."),
     ({"email": "two@@x.co"}, 400, "That doesn't look like an email address."),

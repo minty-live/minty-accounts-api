@@ -46,7 +46,7 @@ from hub.addresses import company_path
 from hub.company import _sync_connection, held_elsewhere_sentence
 from hub.email_signin import park_xero_signup, resolve_user_by_email
 from hub.front_door import signed_in_or_door
-from hub.invitations import accept_invitation, landing_after_accept
+from hub.invitations import accept_invitation, landing_after_accept, transfer_landing
 from hub.links import handoff_origin, hub_login_url
 from hub.notices import sign_conflict
 from hub.policy import Permission, has_entity_access, has_permission
@@ -509,6 +509,20 @@ def _sign_in_with_xero(request: HttpRequest, code, invite_token: str) -> HttpRes
     _store_bundle_logged(user, grant.bundle, "Xero login")
 
     if invite_token:
+        # An invitation sent with a subscription transfer: signed in, not joined (the owner,
+        # 2026-12-12) - accepting the transfer brings them in. Same refusal as below.
+        landing, transfer_error = transfer_landing(invite_token, user.id)
+        if transfer_error:
+            logger.warning("Xero transfer invitation refused for user %s: %s", user.id, transfer_error)
+            invitation = Invitation.objects.filter(token=invite_token).first()
+            flash(request, transfer_error, "danger")
+            return HttpResponseRedirect(hub_login_url(request, invite=invite_token,
+                                                      email=invitation.email if invitation else None))
+        if landing:
+            user.refresh_from_db()
+            _login(request, user)
+            logger.info("Xero login: user %s signed in for a subscription transfer.", user.id)
+            return HttpResponseRedirect(landing)
         # The membership before the sign-in, as on the code sign-in; a login for another address
         # is refused here and NOT signed in.
         entity_id_accepted, accept_error = accept_invitation(invite_token, user.id)

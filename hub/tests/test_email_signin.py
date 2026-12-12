@@ -456,6 +456,59 @@ def test_accepting_an_invitation_while_signed_in_keeps_every_tab_working(invited
     assert touch(sid)  # tab 1's token, and every hand-off token since, still alive
 
 
+@pytest.fixture
+def transfer_invited(invited):
+    """The owner, 2026-12-12 (invite + transfer): an admin invitation sent WITH a pending
+    subscription transfer (minty-subscription-api writes both)."""
+    from minty_db.models import SubscriptionTransfer
+
+    company, invitation = invited
+    Invitation.objects.filter(id=invitation.id).update(role="admin")
+    SubscriptionTransfer.objects.create(
+        entity_id=company.id, from_user_id=invitation.invited_by, to_user_id=None,
+        invitation_id=invitation.id, status="pending", expires_at=datetime.now(UTC) + timedelta(days=7))
+    return company, invitation
+
+
+def test_a_transfer_invitee_signs_up_by_code_and_lands_on_the_request_not_in_the_company(transfer_invited):
+    company, invitation = transfer_invited
+    client = Client()
+    assert ask(client, "invitee@test.com", invite=invitation.token).status_code == 200
+    verified = verify(client, "invitee@test.com", invite=invitation.token, first_name="Ivy", last_name="Lee",
+                      terms_accepted=True, terms_version=LIVE)
+    assert verified.status_code == 200, verified.json()
+    landed = follow_handoff(client, verified)
+    assert landed["Location"] == "/handoff/minty-web?next=%2Fsubscription%2Fsubscriptions%2Fincoming"
+    user = User.objects.get(email="invitee@test.com")
+    assert user.approved is True  # signed in through the address the invitation went to
+    # Not joined: accepting the transfer is what accepts the invitation.
+    assert not UserEntity.objects.filter(user_id=user.id, entity_id=company.id).exists()
+    assert str(Invitation.objects.get(id=invitation.id).status) == "pending"
+
+
+def test_a_transfer_invitation_for_another_address_is_refused(transfer_invited):
+    _company, invitation = transfer_invited
+    make_user("someone@test.com")
+    resp = ask(Client(), "someone@test.com", invite=invitation.token)
+    assert resp.status_code == 400 and "different account" in resp.json()["message"]
+
+
+def test_a_transfer_invitation_whose_transfer_ended_is_an_ordinary_invitation(transfer_invited):
+    """A withdrawn transfer revokes its invitation (minty-subscription-api); one left pending
+    with no open transfer is accepted the ordinary way."""
+    from minty_db.models import SubscriptionTransfer
+
+    company, invitation = transfer_invited
+    SubscriptionTransfer.objects.update(status="cancelled")
+    client = Client()
+    ask(client, "invitee@test.com", invite=invitation.token)
+    verified = verify(client, "invitee@test.com", invite=invitation.token, first_name="Ivy", last_name="Lee",
+                      terms_accepted=True, terms_version=LIVE)
+    assert follow_handoff(client, verified)["Location"].endswith("/petty-cash")
+    user = User.objects.get(email="invitee@test.com")
+    assert UserEntity.objects.filter(user_id=user.id, entity_id=company.id, approved=True).exists()
+
+
 def test_an_invitation_for_another_address_is_refused_before_a_code_goes_out(invited):
     _company, invitation = invited
     make_user("someone@test.com")

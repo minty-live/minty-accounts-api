@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
-from minty_db.models import Entity, Invitation, User, UserEntity
+from minty_db.models import Entity, Invitation, SubscriptionTransfer, User, UserEntity
 
 from hub.mail_dark import DARK_META, DARK_STYLE
 
@@ -147,6 +147,42 @@ def accept_invitation(token: str, user_id) -> tuple[str | None, str | None]:
     logger.info("invitation.accept.ok invitation=%s entity=%s role=%s user=%s", invitation.id,
                 invitation.entity_id, invitation.role, user_id)
     return str(invitation.entity_id), None
+
+
+#: Where someone invited WITH a subscription transfer lands once signed in: the request,
+#: in minty-web's payer portal, through the re-handoff (the link minty-subscription-api's
+#: transfer emails use too).
+TRANSFER_REQUESTS_LANDING = "/handoff/minty-web?next=%2Fsubscription%2Fsubscriptions%2Fincoming"
+
+
+def transfer_landing(token: str, user_id) -> tuple[str | None, str | None]:
+    """For an invitation sent WITH a subscription transfer (invite + transfer, the owner
+    2026-12-12): ``(landing, None)`` - the person is signed in WITHOUT joining the company,
+    because accepting the transfer is what accepts the invitation (minty-subscription-api,
+    as admin and subscriber) - or ``(None, sentence)`` when they may not. ``(None, None)``
+    for any other invitation: the ordinary ``accept_invitation`` applies.
+
+    The checks are ``accept_invitation``'s - pending, not expired, an address the person
+    signs in with - and, like it, signing in through the invitation approves the account
+    (they proved the address the invitation went to)."""
+    invitation = Invitation.objects.filter(token=(token or "").strip(), status="pending").first()
+    if invitation is None or not SubscriptionTransfer.objects.filter(
+            invitation_id=invitation.id, status="pending").exists():
+        return None, None
+    if _expired(invitation):
+        Invitation.objects.filter(id=invitation.id).update(status="expired")
+        return None, "This invitation has expired. Please request a new one."
+    user = User.objects.filter(id=user_id).first()
+    if user is None:
+        return None, "User not found."
+    owned = {(user.email or "").lower(), (user.xero_email or "").lower(), (user.username or "").lower()}
+    if invitation.email.lower() not in owned:
+        logger.warning("invitation.transfer.email_mismatch invitation=%s user=%s", invitation.id, user_id)
+        return None, "This invite went to a different account — mind signing in as that one?"
+    User.objects.filter(id=user.id).update(approved=True)
+    logger.info("invitation.transfer.signed_in invitation=%s entity=%s user=%s", invitation.id,
+                invitation.entity_id, user_id)
+    return TRANSFER_REQUESTS_LANDING, None
 
 
 def landing_after_accept(entity_id) -> str:

@@ -512,6 +512,18 @@ def email_handoff(request: HttpRequest) -> HttpResponse:
         logger.warning("Handoff: no user for the parked id; to sign-in")
         return home
     if invite := (payload.get("invite") or "").strip():
+        # An invitation sent with a subscription transfer: signed in, not joined - accepting
+        # the transfer is what brings them in (the owner, 2026-12-12).
+        landing, problem = invitations.transfer_landing(invite, user.id)
+        if problem:
+            logger.error("Handoff: transfer invitation refused for user %s: %s", user.id, problem)
+            flash(request, problem, "danger")
+            return home
+        if landing:
+            user.refresh_from_db()
+            sign_in(request, user)
+            logger.info("Handoff: user %s signed in for a subscription transfer", user.id)
+            return HttpResponseRedirect(landing)
         entity_id, problem = invitations.accept_invitation(invite, user.id)
         if problem:
             logger.error("Handoff: invite acceptance failed for user %s: %s", user.id, problem)

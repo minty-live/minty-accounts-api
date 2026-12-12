@@ -322,8 +322,10 @@ keeps only the membership reads. The payer, pending-handover and only-admin guar
   company holding the organisation. That release is authorized on the company being freed, refused
   for the company itself, and available in development only.
 - **The onboarding routes** (`hub/onboarding.py`). minty-onboarding-api forwards its caller's token
-  to them, and minty-subscription-api's "invite an admin" forwards to `/invite`. Both reach them
-  through `ACCOUNTS_API_URL`, so they need no change.
+  to them, and minty-subscription-api's invite + transfer (`/subscriptions/transfer/invite`) forwards to
+  `/invite` with `send_email: false` - an admin invitation whose only email is the transfer's
+  (2026-12-12; honoured for role admin only, the answer carries the invitation's `id` and
+  `expires_at`). Both reach them through `ACCOUNTS_API_URL`, so they need no change.
   - Flask's onboarding door applies: any valid token, 401 `{"error": "Unauthorized"}`, and CORS for
     the onboarding app with `GET, POST, PUT, OPTIONS`.
   - The answers use Flask's words.
