@@ -4,8 +4,10 @@ A connect or reconnect signs its person in at the callback. A NEW sign-in there 
 person was already in, so every tab and app still holding a token of it was refused ("its sign-in
 has ended") and showed "Your session has expired" - and the OK there signed in again, ending the
 other tabs' sign-in in turn (production, 24 Nov: eight Xero sign-ins in 75 minutes for one person).
-Connect and reconnect (``keep_live``): the same person, still signed in, keeps that sign-in. A
-sign-in by code or with Xero always starts a new one, as does anyone else or an ended sign-in."""
+Connect and reconnect: the same person, still signed in, keeps that sign-in.
+Since 2026-12-12 (the user, after the same thing in production on 11 Dec: accepting an invitation
+with Xero ended that person's own sign-in in the other tabs) EVERY sign-in does - by code, with Xero,
+accepting an invitation. Anyone else, or an ended sign-in, still starts a new one."""
 
 from __future__ import annotations
 
@@ -35,45 +37,35 @@ def signed_in(user):
     return request, session.login_sid(request)
 
 
-def test_keep_live_keeps_the_same_persons_sign_in_and_its_tokens(db):
+def test_a_sign_in_keeps_the_same_persons_sign_in_and_its_tokens(db):
     me = make_user()
     request, sid = signed_in(me)
     key = request.session.session_key
     request.session["terms_ok"] = True
-    session.sign_in(request, me, keep_live=True)
+    session.sign_in(request, me)
     request.session.save()
     assert request.session.session_key == key and session.login_sid(request) == sid
     assert "terms_ok" not in request.session  # the Terms are still checked afresh
     assert touch(sid)  # tokens other tabs and apps hold still work
 
 
-def test_a_sign_in_without_keep_live_always_starts_a_new_one(db):
-    me = make_user()
-    request, sid = signed_in(me)
-    key = request.session.session_key
-    session.sign_in(request, me)
-    request.session.save()
-    assert request.session.session_key != key and session.login_sid(request) != sid
-    assert not touch(sid)
-
-
-def test_keep_live_for_someone_else_ends_the_first_sign_in(db):
+def test_a_sign_in_for_someone_else_ends_the_first_sign_in(db):
     first, second = make_user(), make_user("second@test.com")
     request, sid = signed_in(first)
     key = request.session.session_key
-    session.sign_in(request, second, keep_live=True)
+    session.sign_in(request, second)
     request.session.save()
     assert request.session.session_key != key and session.login_sid(request) != sid
     assert session.signed_in_user(request) == second
     assert not touch(sid)
 
 
-def test_keep_live_does_not_keep_a_sign_in_that_has_ended(db):
+def test_a_sign_in_does_not_keep_a_sign_in_that_has_ended(db):
     me = make_user()
     request, sid = signed_in(me)
     Session.objects.filter(session_key=request.session.session_key).delete()  # e.g. 60 idle minutes
     stale = request_with_session(type(request.session)(request.session.session_key))
-    session.sign_in(stale, me, keep_live=True)
+    session.sign_in(stale, me)
     stale.session.save()
     assert session.login_sid(stale) != sid and touch(session.login_sid(stale))
 
@@ -101,8 +93,8 @@ def test_a_reconnect_keeps_the_persons_sign_in(shop, xero):
 
 
 @postgres_only
-def test_a_sign_in_with_xero_starts_a_new_sign_in(shop, xero):
+def test_a_sign_in_with_xero_keeps_the_persons_sign_in(shop, xero):
     client = client_signed_in(shop["owner"])
     sid = client.session[session.LOGIN_SID_KEY]
     callback(client, state_of(client.get("/xero_auth")))
-    assert client.session[session.LOGIN_SID_KEY] != sid and not touch(sid)
+    assert client.session[session.LOGIN_SID_KEY] == sid and touch(sid)

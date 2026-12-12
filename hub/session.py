@@ -10,7 +10,8 @@ The session is Django's (``django_session``, settings ``SESSION_*``). There is n
 - ``signed_in_user(request)``: the approved person the cookie names, else None. A cookie naming a
   person who is gone or switched off is emptied (Flask's ``before_request_middleware``).
 - ``sign_in(request, user)``: a NEW session key (no fixation; derived from a fresh ``login_sid``), and the
-  presence stamps Flask's ``user_logged_in`` signal wrote. ``sign_out(request)``: the reverse.
+  presence stamps Flask's ``user_logged_in`` signal wrote - unless the same person is still signed
+  in in this browser, whose sign-in is kept (2026-12-12). ``sign_out(request)``: the reverse.
 - ``flash`` / ``drain_flashes``: Flask's flashed messages, carried in the session until a redirect
   signs them into ``?flash=`` (``hub/notices.sign_notices``).
 - ``safe_internal_path``: the one rule for a redirect target taken from a request.
@@ -78,13 +79,14 @@ def sign_in_ended(request: HttpRequest) -> bool:
     return bool(SessionStore().decode(row.session_data).get(USER_KEY))
 
 
-def sign_in(request: HttpRequest, user: User, *, keep_live: bool = False) -> None:
-    """A new sign-in. ``keep_live`` (a Xero connect or reconnect's callback only - the user,
-    2026-11-24): the same person, still signed in, keeps that sign-in, so the tokens other tabs and
-    apps hold stay good (a new one ended them all, and each showed "Your session has expired"). A
-    sign-in by code or with Xero always starts a new one, which also ends a copied cookie."""
+def sign_in(request: HttpRequest, user: User) -> None:
+    """A new sign-in - unless the same person is still signed in in this browser: that sign-in is
+    kept, so the tokens other tabs and apps hold stay good (a new one ended them all, and each
+    showed "Your session has expired"). A Xero connect or reconnect since 2026-11-24; every
+    sign-in - by code, with Xero, accepting an invitation - since 2026-12-12 (the user). Someone
+    else, or a sign-in that has ended, starts a new one."""
     sid = request.session.get(LOGIN_SID_KEY)
-    if (keep_live and request.session.get(USER_KEY) == str(user.id) and sid
+    if (request.session.get(USER_KEY) == str(user.id) and sid
             and request.session.session_key == session_key_for(sid)):
         # The key already came from this person's sign-in, so keeping it fixes nothing on anyone.
         # The Terms are still checked afresh.
