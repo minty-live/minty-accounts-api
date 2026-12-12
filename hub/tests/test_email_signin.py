@@ -428,6 +428,34 @@ def test_an_invitee_into_a_company_still_onboarding_lands_on_the_company_list(in
     assert UserEntity.objects.filter(user_id=user.id, entity_id=company.id, approved=True).exists()
 
 
+def test_accepting_an_invitation_while_signed_in_keeps_every_tab_working(invited):
+    """The user, 2026-12-12 (production, 11 Dec 21:38 HKT): the app open in one tab, an invitation
+    accepted in another tab of the same browser by the same person. Accepting it keeps that sign-in
+    (hub/session.py ``sign_in``), so the token the first tab holds still works, and so does the
+    accepting tab's own new one - neither says "Your session has expired"."""
+    from hub import session as hub_session
+    from hub.session_store import touch
+
+    company, invitation = invited
+    make_user("invitee@test.com")
+    browser = Client()
+    sign_in_by_code(browser, "invitee@test.com")  # tab 1: the app is open
+    sid = browser.session[hub_session.LOGIN_SID_KEY]
+
+    # tab 2, same browser: the invitation link, then the code sign-in that accepts it
+    assert browser.get(f"/invitation/accept/{invitation.token}").status_code == 302
+    EmailOtp.objects.update(created_at=datetime.now(UTC) - timedelta(seconds=61))  # past the cooldown
+    assert ask(browser, "invitee@test.com", invite=invitation.token).status_code == 200
+    verified = verify(browser, "invitee@test.com", invite=invitation.token, terms_accepted=True, terms_version=LIVE)
+    assert verified.status_code == 200, verified.json()
+    landed = follow_handoff(browser, verified)
+    assert landed["Location"] == f"/entity/{str(company.id)[:8]}/olive-and-vine/petty-cash"
+    assert str(Invitation.objects.get(id=invitation.id).status) == "accepted"
+
+    assert browser.session[hub_session.LOGIN_SID_KEY] == sid  # the same sign-in
+    assert touch(sid)  # tab 1's token, and every hand-off token since, still alive
+
+
 def test_an_invitation_for_another_address_is_refused_before_a_code_goes_out(invited):
     _company, invitation = invited
     make_user("someone@test.com")
