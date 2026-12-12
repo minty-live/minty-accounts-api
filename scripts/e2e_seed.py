@@ -275,6 +275,7 @@ def _reset_subscription_shop(user, hkd, functions):
     anything": both modules off, no subscription rows. Its own company, not the Petty Cash shop:
     a module already on is not trial-eligible. The user's account-level rows (Stripe customer,
     billing accounts, cards) are left alone - a card-free trial needs none of them."""
+    from django.db import connection
     from minty_db.models import (
         EntityBillingConsent,
         EntityBillingGroup,
@@ -285,6 +286,10 @@ def _reset_subscription_shop(user, hkd, functions):
 
     entity = _entity(E2E_SUBSCRIPTION_ENTITY_NAME, hkd)
     _admin(user, entity)
+    # entity_billing_consent is append-only in the database (minty-db v0.29): a dev reset clears
+    # its test company's rows only inside a transaction that says so (``seed`` runs in one).
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL minty.consent_reset = 'on'")
     for model in (SubscriptionTransfer, SubscriptionAuditLog, EntityBillingConsent, EntityBillingGroup,
                   EntityModuleSubscription):
         model.objects.filter(entity_id=entity.id).delete()
